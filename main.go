@@ -67,10 +67,12 @@ func main() {
 	app := fiber.New(fiber.Config{
 		StrictRouting:           true,
 		EnableTrustedProxyCheck: true,
-		BodyLimit:               15 * 1024 * 1024, // 15MB
-		ReadTimeout:             10 * time.Second,
-		WriteTimeout:            15 * time.Second,
-		IdleTimeout:             120 * time.Second,
+		// IPv4 and IPv6: Railway's private network (service.railway.internal) reaches the API over IPv6.
+		Network:      fiber.NetworkTCP,
+		BodyLimit:    15 * 1024 * 1024, // 15MB
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	})
 
 	app.Use(utils.SentryHandler)
