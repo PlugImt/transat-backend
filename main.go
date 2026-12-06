@@ -67,10 +67,12 @@ func main() {
 	app := fiber.New(fiber.Config{
 		StrictRouting:           true,
 		EnableTrustedProxyCheck: true,
-		BodyLimit:               15 * 1024 * 1024, // 15MB
-		ReadTimeout:             10 * time.Second,
-		WriteTimeout:            15 * time.Second,
-		IdleTimeout:             120 * time.Second,
+		// IPv4 and IPv6: Railway's private network (service.railway.internal) reaches the API over IPv6.
+		Network:      fiber.NetworkTCP,
+		BodyLimit:    15 * 1024 * 1024, // 15MB
+		ReadTimeout:  10 * time.Second,
+		WriteTimeout: 15 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	})
 
 	app.Use(utils.SentryHandler)
@@ -189,6 +191,16 @@ func main() {
 			}
 		}); err != nil {
 			log.Printf("Photobooth trash scheduling failed: %v", err)
+		}
+		// Designs of the collage studio live a year.
+		if _, err := c.AddFunc("@daily", func() {
+			if n, err := svc.PurgeExpiredDesigns(context.Background()); err != nil {
+				log.Printf("Photobooth designs cleanup failed: %v", err)
+			} else if n > 0 {
+				log.Printf("Photobooth: %d expired designs deleted", n)
+			}
+		}); err != nil {
+			log.Printf("Photobooth designs cleanup scheduling failed: %v", err)
 		}
 	}
 
