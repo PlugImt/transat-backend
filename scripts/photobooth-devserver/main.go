@@ -5,6 +5,8 @@
 //	go run ./scripts/photobooth-devserver
 //	adb reverse tcp:8099 tcp:8099   # the booth then uses http://localhost:8099 (debug builds only)
 //
+// With JWT_SECRET set, POST /auth/login logs in the accounts of the local database (for the collage studio).
+//
 // GET /fake-drive/tree shows the folders and files the booth produced.
 package main
 
@@ -26,6 +28,7 @@ import (
 	"github.com/gofiber/fiber/v2/middleware/logger"
 	photoboothHandler "github.com/plugimt/transat-backend/handlers/photobooth"
 	"github.com/plugimt/transat-backend/internal/database"
+	"github.com/plugimt/transat-backend/middlewares"
 	"github.com/plugimt/transat-backend/routes"
 	pb "github.com/plugimt/transat-backend/services/photobooth"
 )
@@ -269,6 +272,11 @@ func main() {
 		}
 		return c.JSON(fiber.Map{"done": n})
 	})
+	// The collage studio logs in with a Transat account: POST /auth/login (needs JWT_SECRET; no email is sent).
+	if os.Getenv("JWT_SECRET") != "" {
+		middlewares.InitJWTMiddleware(db)
+		routes.SetupAuthRoutes(app, db, []byte(os.Getenv("JWT_SECRET")), nil, nil)
+	}
 	routes.SetupPhotoboothRoutes(app, db, photoboothHandler.NewHandler(svc, pb.NewVerifier(keys)))
 
 	// #nosec G706 -- local development tool: printing the generated key is its purpose

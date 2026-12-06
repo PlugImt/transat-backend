@@ -67,6 +67,33 @@ func SetupPhotoboothRoutes(router fiber.Router, db *sql.DB, h *photoboothHandler
 	booth.Get("/events", h.BoothEvents)
 	booth.Get("/events/:id/frames/:type", h.EventFrame)
 	booth.Put("/layouts", h.PublishLayouts)
+	// Collages designed on photobooth.transat.dev, fetched with the code typed in the booth's admin panel.
+	booth.Get("/designs/:code", h.BoothDesign)
+	booth.Get("/designs/:code/assets/:asset", h.BoothDesignAsset)
+
+	// The collage studio: every logged-in user edits their own designs.
+	perUser := limiter.New(limiter.Config{
+		Max:        300,
+		Expiration: time.Minute,
+		KeyGenerator: func(c *fiber.Ctx) string {
+			email, _ := c.Locals("email").(string)
+			return "photobooth-studio-" + email
+		},
+		LimitReached: func(c *fiber.Ctx) error {
+			return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"error": "Too many requests."})
+		},
+	})
+	studio := router.Group("/photobooth/studio", middlewares.JWTMiddleware, utils.EnhanceSentryEventWithEmail, perUser)
+	studio.Get("/designs", h.ListDesigns)
+	studio.Post("/designs", h.CreateDesign)
+	studio.Get("/designs/:id", h.GetDesign)
+	studio.Put("/designs/:id", h.UpdateDesign)
+	studio.Delete("/designs/:id", h.DeleteDesign)
+	studio.Post("/designs/:id/duplicate", h.DuplicateDesign)
+	studio.Post("/designs/:id/assets", h.AddDesignAsset)
+	studio.Get("/designs/:id/assets/:asset", h.DesignAsset)
+	studio.Put("/designs/:id/preview", h.SetDesignPreview)
+	studio.Get("/designs/:id/preview", h.DesignPreview)
 
 	// Every visitor may come through the same proxy address: limit per link, not per address.
 	perShare := limiter.New(limiter.Config{

@@ -190,6 +190,16 @@ func main() {
 		}); err != nil {
 			log.Printf("Photobooth trash scheduling failed: %v", err)
 		}
+		// Designs of the collage studio live a year.
+		if _, err := c.AddFunc("@daily", func() {
+			if n, err := svc.PurgeExpiredDesigns(context.Background()); err != nil {
+				log.Printf("Photobooth designs cleanup failed: %v", err)
+			} else if n > 0 {
+				log.Printf("Photobooth: %d expired designs deleted", n)
+			}
+		}); err != nil {
+			log.Printf("Photobooth designs cleanup scheduling failed: %v", err)
+		}
 	}
 
 	// Reports are stored before any email is sent; this job retries the ones the email service refused.
