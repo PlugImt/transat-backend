@@ -109,6 +109,7 @@ reject_button = "Rechazar (conservar la foto)"
 links_note = "Los botones abren una página de confirmación, sin iniciar sesión. Son personales: no reenvíes este correo."
 
 [photo_report_action]
+acting_as = "Actúas como"
 title = "Foto denunciada"
 confirm_approve = "Aceptar la denuncia elimina la foto del Drive y de la aplicación."
 confirm_reject = "Rechazar la denuncia deja la foto publicada."

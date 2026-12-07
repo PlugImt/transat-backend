@@ -113,6 +113,7 @@ reject_button = "Refuser (garder la photo)"
 links_note = "Les boutons ouvrent une page de confirmation, sans connexion. Ils sont personnels : ne transférez pas cet e-mail."
 
 [photo_report_action]
+acting_as = "Vous agissez en tant que"
 title = "Signalement de photo"
 confirm_approve = "Accepter le signalement supprimera la photo du Drive et de l'application."
 confirm_reject = "Refuser le signalement laissera la photo en ligne."

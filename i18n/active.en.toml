@@ -113,6 +113,7 @@ reject_button = "Reject (keep the photo)"
 links_note = "The buttons open a confirmation page, no sign-in needed. They are personal: do not forward this email."
 
 [photo_report_action]
+acting_as = "You are acting as"
 title = "Photo report"
 confirm_approve = "Approving the report deletes the photo from the Drive and the app."
 confirm_reject = "Rejecting the report keeps the photo online."

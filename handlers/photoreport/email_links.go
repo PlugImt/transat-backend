@@ -122,6 +122,9 @@ type pageData struct {
 	RejectAct   string
 	RejectFirst bool
 	DecidedBy   string
+	Recipient   string // who the link was sent to: the decision is recorded in their name
+	SubmittedAt string
+	NoComment   string
 	DecidedAt   string
 }
 
@@ -170,8 +173,13 @@ func (h *Handler) renderPage(c *fiber.Ctx, a service.LinkAccess, err error, errK
 		"photo": t("photo_report_email.photo"), "event": t("photo_report_email.event"),
 		"approve": t("photo_report_action.approve"), "reject": t("photo_report_action.reject"),
 		"confirm_approve": t("photo_report_action.confirm_approve"), "confirm_reject": t("photo_report_action.confirm_reject"),
-		"decided_by": t("photo_report_action.decided_by"),
+		"decided_by": t("photo_report_action.decided_by"), "acting_as": t("photo_report_action.acting_as"),
+		"reporter": t("photo_report_email.reporter"), "submitted": t("photo_report_email.submitted"),
+		"club": t("photo_report_email.club"),
 	}
+	d.Recipient = a.Recipient
+	d.SubmittedAt = r.CreatedAt.UTC().Format("2006-01-02 15:04 UTC")
+	d.NoComment = t("photo_report_email.no_comment")
 	token := c.Params("token")
 	// Expired links keep showing which report they were about, but neither the photo nor the buttons.
 	usable := err == nil || errKey != ""
@@ -239,6 +247,7 @@ button{width:100%;border:0;border-radius:6px;padding:14px 16px;font-size:16px;fo
 .approve{background:#e5484d;color:#fff}
 .reject{background:#ffe6cc;color:#181010}
 .small{font-size:12px;color:#b9a99c}
+.who{margin:0 0 14px;padding:10px 12px;border-radius:6px;background:#352723;font-size:13px}
 </style>
 </head>
 <body><main>
@@ -249,11 +258,15 @@ button{width:100%;border:0;border-radius:6px;padding:14px 16px;font-size:16px;fo
 {{if $.Preview}}<img src="{{$.Preview}}" alt="{{.PhotoName}}">{{else}}<div class="nopreview">{{$.NoPreview}}</div>{{end}}
 <dl>
 <dt>{{index $.Labels "reason"}}</dt><dd>{{$.ReasonText}}</dd>
-{{if .Comment}}<dt>{{index $.Labels "comment"}}</dt><dd>{{.Comment}}</dd>{{end}}
+<dt>{{index $.Labels "comment"}}</dt><dd>{{if .Comment}}{{.Comment}}{{else}}<span class="small">{{$.NoComment}}</span>{{end}}</dd>
+<dt>{{index $.Labels "reporter"}}</dt><dd>{{.Reporter.Name}}{{with .Reporter.Email}}<br><span class="small">{{.}}</span>{{end}}{{if or .Reporter.Formation .Reporter.GraduationYear}}<br><span class="small">{{.Reporter.Formation}}{{with .Reporter.GraduationYear}} · {{.}}{{end}}</span>{{end}}</dd>
+<dt>{{index $.Labels "submitted"}}</dt><dd>{{$.SubmittedAt}} <span class="small">(#{{.ID}})</span></dd>
 <dt>{{index $.Labels "photo"}}</dt><dd>{{.PhotoName}}</dd>
 {{if .AlbumTitle}}<dt>{{index $.Labels "event"}}</dt><dd>{{.AlbumTitle}}</dd>{{end}}
+{{if .ClubName}}<dt>{{index $.Labels "club"}}</dt><dd>{{.ClubName}}</dd>{{end}}
 </dl>
 {{if $.Pending}}
+<p class="who">{{index $.Labels "acting_as"}} <strong>{{$.Recipient}}</strong></p>
 <div class="actions{{if $.RejectFirst}} rev{{end}}">
 {{if $.CanApprove}}<form method="post" action="{{$.ApproveAct}}"><p class="hint">{{index $.Labels "confirm_approve"}}</p><button class="approve" type="submit">{{index $.Labels "approve"}}</button></form>{{end}}
 <form method="post" action="{{$.RejectAct}}"><p class="hint">{{index $.Labels "confirm_reject"}}</p><button class="reject" type="submit">{{index $.Labels "reject"}}</button></form>

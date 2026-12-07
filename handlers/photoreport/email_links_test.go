@@ -98,6 +98,12 @@ func testLinks(t *testing.T, a *api, path string, removed *trash) {
 		!strings.Contains(page.body, `src="`+path+`/image"`) || strings.Contains(page.body, "<b>hey") {
 		t.Fatalf("page: %d %s", page.status, page.body)
 	}
+	// The page tells who asked, why, and in whose name the decision will be recorded.
+	for _, want := range []string{"student", "student@x.test", "&lt;b&gt;hey&lt;/b&gt;", "Contenu inapproprié", "Vous agissez en tant que", "admin@x.test"} {
+		if !strings.Contains(page.body, want) {
+			t.Fatalf("page misses %q", want)
+		}
+	}
 	if csp := page.header.Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'none'") {
 		t.Fatalf("csp %q", csp)
 	}
