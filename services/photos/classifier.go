@@ -138,11 +138,15 @@ func set(values ...string) map[string]bool {
 	return m
 }
 
-var accentStripper = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+// accentStripper returns a fresh chain: a transform.Chain keeps state between calls, so one shared chain breaks
+// under concurrent use (slice bounds out of range).
+func accentStripper() transform.Transformer {
+	return transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
+}
 
 // normalize lowercases, strips accents and collapses spaces for name comparisons.
 func normalize(name string) string {
-	s, _, err := transform.String(accentStripper, name)
+	s, _, err := transform.String(accentStripper(), name)
 	if err != nil {
 		s = name
 	}

@@ -32,8 +32,14 @@ var (
 	yearFolderRe  = regexp.MustCompile(`^(\d{4})\s*[-–/]\s*(\d{4})$`)
 	eventFolderRe = regexp.MustCompile(`^(\d{4})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?:\s*[-–—:]\s*|\s+|$)(.*)$`)
 	spacesRe      = regexp.MustCompile(`\s+`)
-	accents       = transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
 )
+
+// stripAccents removes diacritics. A transform.Chain keeps state between calls, so one shared chain breaks under
+// concurrent requests (slice bounds out of range): each call builds its own.
+func stripAccents(name string) (string, error) {
+	s, _, err := transform.String(transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC), name)
+	return s, err
+}
 
 // SchoolYear names the school-year folder (August to July) holding an event: 2026-03-27 → "2025-2026".
 func SchoolYear(date time.Time) string {
@@ -73,7 +79,7 @@ func CleanEventName(name string) string {
 
 // NameKey is the comparison form of a folder or event name: lower case, no accents, single spaces.
 func NameKey(name string) string {
-	s, _, err := transform.String(accents, name)
+	s, err := stripAccents(name)
 	if err != nil {
 		s = name
 	}
