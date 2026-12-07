@@ -41,6 +41,13 @@ func SetupPhotosRoutes(router fiber.Router, db *sql.DB, sync *photos.SyncService
 	public.Get("/:id/cover", perAlbum, handler.GetPublicCover)
 	public.Get("/:id/photos/:photo/:variant", perAlbum, handler.GetPublicPhoto)
 
+	// Decision links of the report emails: the signed token in the path is the only credential. GET only shows the
+	// report; the page's buttons POST the decision.
+	emailLinks := router.Group("/public/photo-reports")
+	emailLinks.Get("/:token", reports.ReviewPage)
+	emailLinks.Get("/:token/image", reports.Preview)
+	emailLinks.Post("/:token/:decision", reports.DecideFromEmail)
+
 	// Album management: administrators and the Club Photo. Declared before the admin-only group below.
 	albums := router.Group("/admin/photos/albums",
 		middlewares.JWTMiddleware, utils.EnhanceSentryEventWithEmail, middlewares.AdminOrRolesMiddleware(db, reportService.PhotoManagerRoles...))

@@ -41,9 +41,16 @@
                                     <p style="margin:0 0 12px 0;">{{call .T "photo_report_email.intro_admin"}}</p>
                                     {{if not .Data.HasClub}}<p style="margin:0 0 12px 0;color:#b9a99c;">{{call .T "photo_report_email.no_club_note"}}</p>{{end}}
                                     {{end}}
-                                    <p style="margin:0;color:#b9a99c;">{{call .T "photo_report_email.no_automatic_action"}}</p>
+                                    <p style="margin:0;color:#b9a99c;">{{if .Data.RejectURL}}{{call .T "photo_report_email.no_automatic_action_links"}}{{else}}{{call .T "photo_report_email.no_automatic_action"}}{{end}}</p>
                                 </td>
                             </tr>
+                            {{if .Data.PreviewURL}}
+                            <tr>
+                                <td align="center" style="padding:0 25px 20px 25px;">
+                                    <a href="{{.Data.ReviewURL}}" style="text-decoration:none;"><img src="{{.Data.PreviewURL}}" alt="{{.Data.PhotoName}}" width="540" style="display:block;width:100%;max-width:540px;height:auto;border:0;border-radius:8px;background-color:#352723;"></a>
+                                </td>
+                            </tr>
+                            {{end}}
                             <tr>
                                 <td style="padding:0 25px 20px 25px;">
                                     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;font-size:14px;line-height:21px;color:#ffe6cc;">
@@ -80,9 +87,16 @@
                             </tr>
                             <tr>
                                 <td style="padding:0 25px 28px 25px;font-size:14px;line-height:20px;">
+                                    {{if .Data.RejectURL}}
+                                    {{if .Data.ApproveURL}}<a href="{{.Data.ApproveURL}}" style="display:inline-block;background-color:#e5484d;color:#ffffff;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;">{{call .T "photo_report_email.approve_button"}}</a>{{end}}
+                                    <a href="{{.Data.RejectURL}}" style="display:inline-block;background-color:#ffe6cc;color:#181010;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;">{{call .T "photo_report_email.reject_button"}}</a>
+                                    {{if .Data.AdminURL}}<a href="{{.Data.AdminURL}}" style="display:inline-block;background-color:#352723;color:#ffe6cc;text-decoration:none;padding:12px 18px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;">{{call .T "photo_report_email.open_admin"}}</a>{{end}}
+                                    <p style="margin:8px 0 0 0;font-size:12px;line-height:18px;color:#b9a99c;">{{call .T "photo_report_email.links_note"}}</p>
+                                    {{else}}
                                     <a href="{{.Data.PhotoURL}}" style="display:inline-block;background-color:#ffe6cc;color:#181010;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;"><img src="https://em-content.zobj.net/source/apple/391/camera_1f4f7.png" alt="" width="16" height="16" style="vertical-align:middle;border:0;"> {{call .T "photo_report_email.open_photo"}}</a>
                                     {{if .Data.AlbumURL}}<a href="{{.Data.AlbumURL}}" style="display:inline-block;background-color:#352723;color:#ffe6cc;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;">{{call .T "photo_report_email.open_album"}}</a>{{end}}
                                     {{if .Data.AdminURL}}<a href="{{.Data.AdminURL}}" style="display:inline-block;background-color:#352723;color:#ffe6cc;text-decoration:none;padding:10px 16px;border-radius:6px;font-weight:600;margin:0 8px 8px 0;">{{call .T "photo_report_email.open_admin"}}</a>{{end}}
+                                    {{end}}
                                 </td>
                             </tr>
                         </table>

@@ -217,7 +217,13 @@ func main() {
 	} else {
 		log.Println("Info: ℹ️ Photo deletion from reports disabled: PHOTOS_WRITE_CREDENTIALS_JSON is not set")
 	}
-	photoReports := reportHandler.NewHandler(photoReportService)
+	// One-click decision links and a preview of the photo in the emails: they need the API's public address.
+	if base := firstEnv("API_PUBLIC_URL"); base != "" {
+		photoReportService.SetLinks(base, firstEnv("PHOTO_REPORT_LINK_SECRET", "JWT_SECRET"))
+	} else {
+		log.Println("Info: ℹ️ Photo report email links disabled: API_PUBLIC_URL is not set")
+	}
+	photoReports := reportHandler.NewHandler(photoReportService).WithMedia(photosMedia)
 	if _, err := c.AddFunc("@every 5m", func() {
 		if _, err := photoReportService.DeliverDue(context.Background()); err != nil {
 			log.Printf("Photo report delivery job failed: %v", err)

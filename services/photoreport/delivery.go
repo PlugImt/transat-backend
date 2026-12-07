@@ -164,9 +164,14 @@ type EmailData struct {
 	Formation    string
 	SubmittedAt  string
 	AdminURL     string
-	IsClubOwner  bool
-	IsPhotoClub  bool
-	HasClub      bool
+	// Decision links and preview, when SetLinks was called. ApproveURL is empty when photos cannot be deleted.
+	ReviewURL   string
+	PreviewURL  string
+	ApproveURL  string
+	RejectURL   string
+	IsClubOwner bool
+	IsPhotoClub bool
+	HasClub     bool
 }
 
 func (s *Service) emailData(ctx context.Context, c claim) (EmailData, error) {
@@ -192,6 +197,13 @@ func (s *Service) emailData(ctx context.Context, c claim) (EmailData, error) {
 	d.SubmittedAt = created.UTC().Format("2006-01-02 15:04 UTC")
 	if s.adminURL != "" {
 		d.AdminURL = fmt.Sprintf("%s/photo-reports?report=%d", s.adminURL, c.reportID)
+	}
+	if s.linkKey != nil {
+		base := s.linkBase(c.reportID, c.email)
+		d.ReviewURL, d.PreviewURL, d.RejectURL = base, base+"/image", base+"?decision=reject"
+		if s.remover != nil {
+			d.ApproveURL = base + "?decision=approve"
+		}
 	}
 	d.SubjectTitle = oneLine(firstNonEmpty(d.AlbumTitle, d.PhotoName), 80)
 	return d, nil

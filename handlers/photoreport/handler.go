@@ -9,10 +9,14 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	service "github.com/plugimt/transat-backend/services/photoreport"
+	"github.com/plugimt/transat-backend/services/photos"
 	"github.com/plugimt/transat-backend/utils"
 )
 
-type Handler struct{ svc *service.Service }
+type Handler struct {
+	svc   *service.Service
+	media photos.MediaSource // nil: the email links show no preview
+}
 
 func NewHandler(svc *service.Service) *Handler { return &Handler{svc: svc} }
 

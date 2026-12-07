@@ -84,6 +84,9 @@ type Service struct {
 	template string
 	lease    time.Duration
 	remover  PhotoRemover // nil: reports can be rejected but not approved
+	// linkKey signs the decision links of the emails; nil leaves the emails without them (see SetLinks).
+	linkKey   []byte
+	publicURL string
 }
 
 func NewService(db *sql.DB, mailer Mailer, adminURL string) *Service {
