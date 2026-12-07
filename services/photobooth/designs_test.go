@@ -43,7 +43,7 @@ func TestDesignLifecycle(t *testing.T) {
 	ctx := context.Background()
 	const alice, bob = "alice@imt-atlantique.net", "bob@imt-atlantique.net"
 
-	d, err := svc.CreateDesign(ctx, alice, "  Soirée   Gala ", "GRID_2X2", designJSON(t, twoPhotos()))
+	d, err := svc.CreateDesign(ctx, alice, "  Soirée   Gala ", "GRID_2X2", designJSON(t, twoPhotos()), 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestBoothNeedsPhotosNumberedWithoutGaps(t *testing.T) {
 	svc, _ := setup(t)
 	ctx := context.Background()
 	empty := DesignDocument{Width: 1200, Height: 1800}
-	d, err := svc.CreateDesign(ctx, "a@b.c", "", "", designJSON(t, empty))
+	d, err := svc.CreateDesign(ctx, "a@b.c", "", "", designJSON(t, empty), 0)
 	if err != nil || d.Name != "Mon collage" {
 		t.Fatalf("%+v %v", d, err)
 	}

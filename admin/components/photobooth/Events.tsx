@@ -75,6 +75,7 @@ function newSettings(catalog: PhotoboothLayoutCatalog | undefined): PhotoboothEv
     digital_share: true,
     attract_slideshow: true,
     mirror_live_preview: true,
+    approval_required: true,
     enabled_layouts: layoutsOf(catalog, "RATIO_4_3")
       .filter((l) => l.enabled_by_default)
       .map((l) => l.type),
@@ -92,7 +93,10 @@ const settingsOf = (e: PhotoboothEvent): PhotoboothEventSettings => ({
   attract_slideshow: e.attract_slideshow,
   mirror_live_preview: e.mirror_live_preview,
   enabled_layouts: e.enabled_layouts,
+  approval_required: e.approval_required,
 });
+
+const formatCode = (code: string) => `${code.slice(0, 3)} ${code.slice(3)}`;
 
 /** The evenings prepared for the booths; one of them opened with its layouts, photos to approve and audience. */
 export function EventsTab({
@@ -129,7 +133,8 @@ export function EventsTab({
           <p className="max-w-3xl text-sm text-gray-500">
             Préparez ici les soirées du photobooth : réglages, collages proposés aux invités et
             fonds des collages. Les tablettes récupèrent ces événements et choisissent d'elles-mêmes
-            celui du jour.
+            celui du jour. Ceux préparés sur photobooth.transat.dev (« Studio ») arrivent sur une
+            tablette avec leur code ; vous pouvez en changer les réglages ici.
           </p>
         </div>
         <button
@@ -173,6 +178,7 @@ export function EventsTab({
         {events.map((e, i) => {
           const frames = e.layouts.filter((l) => l.enabled && l.frame).length;
           const today = isToday(dayOf(e.date));
+          const studio = e.source === "studio";
           return (
             <li
               key={e.id}
@@ -188,6 +194,11 @@ export function EventsTab({
                   <div className="min-w-0">
                     <h2 className="truncate text-base font-semibold text-gray-900">{e.name}</h2>
                     <p className="mt-0.5 text-sm capitalize text-gray-500">{eventDay(e.date)}</p>
+                    {studio && e.code && (
+                      <span className="mt-1.5 inline-block rounded-full bg-orange-50 px-2.5 py-0.5 font-mono text-xs font-medium text-orange-700">
+                        Studio · {formatCode(e.code)}
+                      </span>
+                    )}
                   </div>
                   {today && (
                     <span className="shrink-0 rounded-full bg-green-50 px-2.5 py-1 text-xs font-medium text-green-700">
@@ -197,9 +208,20 @@ export function EventsTab({
                 </div>
                 <p className="mt-4 flex items-center gap-1.5 text-xs text-gray-500">
                   <LayoutGrid className="h-3.5 w-3.5" />
-                  {e.enabled_layouts.length} collage{e.enabled_layouts.length > 1 ? "s" : ""} ·{" "}
-                  {frames} fond{frames > 1 ? "s" : ""} · photos {ASPECT_LABELS[e.photo_aspect]}
+                  {studio
+                    ? `${e.designs.length} collage${e.designs.length > 1 ? "s" : ""} du studio`
+                    : `${e.enabled_layouts.length} collage${e.enabled_layouts.length > 1 ? "s" : ""} · ${frames} fond${frames > 1 ? "s" : ""}`}{" "}
+                  · photos {ASPECT_LABELS[e.photo_aspect]}
                 </p>
+                {studio && e.created_by && (
+                  <p className="mt-1 truncate text-xs text-gray-400">par {e.created_by}</p>
+                )}
+                {!e.approval_required && (
+                  <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-green-700">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    Publication directe, sans validation
+                  </p>
+                )}
                 {(toApprove.get(e.id) ?? 0) > 0 && (
                   <p className="mt-2 flex items-center gap-1.5 text-xs font-medium text-amber-700">
                     <Images className="h-3.5 w-3.5" />
@@ -245,6 +267,7 @@ function SettingsModal({
   initial,
   catalog,
   eventId = null,
+  studio = false,
   onSaved,
 }: {
   isOpen: boolean;
@@ -252,6 +275,8 @@ function SettingsModal({
   initial: PhotoboothEventSettings;
   catalog: PhotoboothLayoutCatalog | undefined;
   eventId?: number | null;
+  /** Its layouts are the studio's collages: none to switch on here. */
+  studio?: boolean;
   onSaved: (e: PhotoboothEvent) => void;
 }) {
   const save = useSavePhotoboothEvent();
@@ -394,6 +419,11 @@ function SettingsModal({
             checked={draft.mirror_live_preview}
             onChange={(v) => set("mirror_live_preview", v)}
           />
+          <Toggle
+            label="Valider les photos avant la galerie (sinon publiées directement dans « Photobooth »)"
+            checked={draft.approval_required}
+            onChange={(v) => set("approval_required", v)}
+          />
         </div>
 
         {eventId === null && layouts.length > 0 && (
@@ -442,7 +472,7 @@ function SettingsModal({
           </button>
           <button
             type="submit"
-            disabled={save.isPending || draft.enabled_layouts.length === 0}
+            disabled={save.isPending || (!studio && draft.enabled_layouts.length === 0)}
             className="flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
           >
             {save.isPending && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -517,12 +547,14 @@ function EventDetail({
       onError: (e) => toast.error(e.message || "La suppression a échoué"),
     });
 
+  const studio = event.source === "studio";
   const settings = [
     `Photos ${ASPECT_LABELS[event.photo_aspect]}`,
     `compte à rebours ${event.countdown_seconds} s`,
     `${event.max_prints_per_session} impression${event.max_prints_per_session > 1 ? "s" : ""} max.`,
     event.allow_retakes ? "reprises autorisées" : "sans reprise",
     event.digital_share ? "galerie et QR code" : "sans galerie en ligne",
+    event.approval_required ? "photos validées avant la galerie" : "photos publiées directement",
   ];
 
   return (
@@ -562,7 +594,9 @@ function EventDetail({
         </div>
       </header>
 
-      {layouts.length === 0 ? (
+      {studio ? (
+        <StudioDesigns event={event} />
+      ) : layouts.length === 0 ? (
         <NoCatalog />
       ) : (
         <section className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-gray-200 bg-white p-4 text-sm text-gray-600 animate-rise">
@@ -592,8 +626,10 @@ function EventDetail({
 
       <EventPhotos event={event} />
 
-      <h3 className="mb-3 text-lg font-bold tracking-tight text-gray-900">Collages et fonds</h3>
-      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+      {!studio && (
+        <h3 className="mb-3 text-lg font-bold tracking-tight text-gray-900">Collages et fonds</h3>
+      )}
+      <ul className={studio ? "hidden" : "grid gap-4 sm:grid-cols-2 lg:grid-cols-3"}>
         {layouts.map((l, i) => (
           <li
             key={l.type}
@@ -618,6 +654,7 @@ function EventDetail({
         initial={settingsOf(event)}
         catalog={catalog}
         eventId={event.id}
+        studio={studio}
         onSaved={() => setEditing(false)}
       />
 
@@ -649,6 +686,81 @@ function EventDetail({
           </button>
         </div>
       </Modal>
+    </div>
+  );
+}
+
+/** An event prepared on photobooth.transat.dev: its code and its collages, which only their author edits. */
+function StudioDesigns({ event }: { event: PhotoboothEvent }) {
+  return (
+    <section className="mb-6 rounded-2xl border border-orange-200 bg-orange-50/40 p-4 animate-rise">
+      <p className="text-sm text-gray-600">
+        Préparé sur photobooth.transat.dev
+        {event.created_by ? ` par ${event.created_by}` : ""}. Une tablette le récupère depuis son
+        écran d'accueil : « Choisir l'évènement » → « Importer avec un code » →{" "}
+        <span className="font-mono font-semibold text-orange-700">
+          {event.code ? formatCode(event.code) : ""}
+        </span>
+        , puis le garde à jour. Les collages se modifient sur le studio ; les réglages, ici ou
+        là-bas.
+      </p>
+      {event.designs.length === 0 ? (
+        <p className="mt-4 text-sm font-medium text-amber-700">
+          Aucun collage pour l'instant : la tablette refusera l'import.
+        </p>
+      ) : (
+        <ul className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+          {event.designs.map((d) => (
+            <li key={d.id} className="rounded-xl border border-gray-200 bg-white p-2 shadow-sm">
+              <DesignThumb eventId={event.id} design={d} />
+              <p className="mt-2 truncate text-xs font-semibold text-gray-900">{d.name}</p>
+              <p className="text-[11px] text-gray-500">
+                {d.photo_count} photo{d.photo_count > 1 ? "s" : ""} ·{" "}
+                <span className="font-mono">{formatCode(d.code)}</span>
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function DesignThumb({
+  eventId,
+  design,
+}: {
+  eventId: number;
+  design: PhotoboothEvent["designs"][number];
+}) {
+  const [src, setSrc] = useState<string | null>(null);
+  useEffect(() => {
+    setSrc(null);
+    if (!design.has_preview) return;
+    const controller = new AbortController();
+    let url: string | null = null;
+    fetchAuthorizedImage(
+      photoboothEventsApi.designPreviewPath(eventId, design.id, design.revision),
+      controller.signal,
+    )
+      .then((u) => {
+        url = u;
+        setSrc(u);
+      })
+      .catch(() => undefined);
+    return () => {
+      controller.abort();
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [eventId, design.id, design.revision, design.has_preview]);
+  return (
+    <div className="flex aspect-[3/2] items-center justify-center overflow-hidden rounded-md bg-gray-100">
+      {src ? (
+        // biome-ignore lint/performance/noImgElement: a blob URL from an authorized fetch
+        <img src={src} alt="" className="max-h-full max-w-full" />
+      ) : (
+        <ImageOff className="h-5 w-5 text-gray-300" />
+      )}
     </div>
   );
 }

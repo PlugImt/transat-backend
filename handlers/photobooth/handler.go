@@ -84,6 +84,7 @@ type startBody struct {
 	EventName  string `json:"event_name"`
 	EventDate  string `json:"event_date"`
 	LayoutType string `json:"layout_type"`
+	EventID    int64  `json:"event_id"`
 	Size       int64  `json:"size"`
 	MD5        string `json:"md5"`
 	MimeType   string `json:"mime_type"`
@@ -95,7 +96,7 @@ func (h *Handler) StartUpload(c *fiber.Ctx) error {
 		return err
 	}
 	res, err := h.svc.StartUpload(c.UserContext(), device(c), c.Params("session"), pb.StartRequest{
-		Event: pb.Event{Name: b.EventName, Date: b.EventDate, LayoutType: b.LayoutType},
+		Event: pb.Event{Name: b.EventName, Date: b.EventDate, LayoutType: b.LayoutType, EventID: b.EventID},
 		Kind:  b.Kind, Number: b.Number, Size: b.Size, MD5: b.MD5, MimeType: b.MimeType,
 	})
 	if err != nil {

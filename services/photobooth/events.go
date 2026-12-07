@@ -54,12 +54,15 @@ type EventSettings struct {
 	AttractSlideshow    bool     `json:"attract_slideshow"`
 	MirrorLivePreview   bool     `json:"mirror_live_preview"`
 	EnabledLayouts      []string `json:"enabled_layouts"`
+	// ApprovalRequired keeps the pictures in "photobooth_temp" until someone approves them; off, they go straight
+	// to the event's "Photobooth" folder.
+	ApprovalRequired bool `json:"approval_required"`
 }
 
 // DefaultEventSettings are the booth's own defaults for a new event.
 func DefaultEventSettings() EventSettings {
 	return EventSettings{PhotoAspect: PhotoAspects[0], CountdownSeconds: 5, MaxPrintsPerSession: 5, AllowRetakes: true,
-		DigitalShare: true, AttractSlideshow: true, MirrorLivePreview: true}
+		DigitalShare: true, AttractSlideshow: true, MirrorLivePreview: true, ApprovalRequired: true}
 }
 
 // EventFrame describes the frame of one layout, without its bytes.
@@ -79,10 +82,32 @@ type EventLayout struct {
 	Frame   *EventFrame `json:"frame"`
 }
 
+// Where an event was prepared: in the admin panel (every booth lists it) or on photobooth.transat.dev (a booth
+// brings it in with its code, and offers only its collages).
+const (
+	EventSourcePanel  = "panel"
+	EventSourceStudio = "studio"
+)
+
+// EventDesign is a collage of a studio event, as the booth needs it to know whether its copy is current.
+type EventDesign struct {
+	ID         int64     `json:"id"`
+	Code       string    `json:"code"`
+	Name       string    `json:"name"`
+	Revision   int       `json:"revision"`
+	PhotoCount int       `json:"photo_count"`
+	HasPreview bool      `json:"has_preview"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
 // BoothEvent is an event as the panel and the booths see it. EnabledLayouts repeats the layouts switched on.
 type BoothEvent struct {
 	ID int64 `json:"id"`
 	EventSettings
+	Source string `json:"source"`
+	// Code is what a booth types to bring a studio event in.
+	Code      string        `json:"code,omitempty"`
+	Designs   []EventDesign `json:"designs"`
 	Layouts   []EventLayout `json:"layouts"`
 	CreatedBy string        `json:"created_by,omitempty"`
 	CreatedAt time.Time     `json:"created_at"`
@@ -185,7 +210,8 @@ func (s *Service) catalogLayouts(ctx context.Context, aspect string) (map[string
 
 // ---- Events ---------------------------------------------------------------------------------------------
 
-func (s *Service) validateSettings(ctx context.Context, in *EventSettings) error {
+// validateSettings checks an event's settings; a studio event's layouts are its collages, not the catalog's.
+func (s *Service) validateSettings(ctx context.Context, in *EventSettings, source string) error {
 	in.Name = CleanEventName(in.Name)
 	if in.Name == "" {
 		return invalid("event name is required")
@@ -202,6 +228,10 @@ func (s *Service) validateSettings(ctx context.Context, in *EventSettings) error
 	}
 	if in.MaxPrintsPerSession < minPrints || in.MaxPrintsPerSession > maxPrints {
 		return invalid("prints per session must be between %d and %d", minPrints, maxPrints)
+	}
+	if source == EventSourceStudio {
+		in.EnabledLayouts = []string{}
+		return nil
 	}
 	if len(in.EnabledLayouts) == 0 {
 		return invalid("switch on at least one layout")
@@ -238,7 +268,7 @@ func (s *Service) validateSettings(ctx context.Context, in *EventSettings) error
 
 // CreateEvent records an event prepared in the admin panel by [by].
 func (s *Service) CreateEvent(ctx context.Context, by string, in EventSettings) (BoothEvent, error) {
-	if err := s.validateSettings(ctx, &in); err != nil {
+	if err := s.validateSettings(ctx, &in, EventSourcePanel); err != nil {
 		return BoothEvent{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -248,10 +278,10 @@ func (s *Service) CreateEvent(ctx context.Context, by string, in EventSettings) 
 	defer func() { _ = tx.Rollback() }()
 	var id int64
 	if err := tx.QueryRowContext(ctx, `INSERT INTO photobooth_events (name, event_date, photo_aspect, countdown_seconds,
-		max_prints_per_session, allow_retakes, digital_share, attract_slideshow, mirror_live_preview, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		max_prints_per_session, allow_retakes, digital_share, attract_slideshow, mirror_live_preview, approval_required,
+		created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id`,
 		in.Name, in.Date, in.PhotoAspect, in.CountdownSeconds, in.MaxPrintsPerSession, in.AllowRetakes, in.DigitalShare,
-		in.AttractSlideshow, in.MirrorLivePreview, by).Scan(&id); err != nil {
+		in.AttractSlideshow, in.MirrorLivePreview, in.ApprovalRequired, by).Scan(&id); err != nil {
 		return BoothEvent{}, err
 	}
 	if err := setEnabledLayouts(ctx, tx, id, in.EnabledLayouts); err != nil {
@@ -264,9 +294,17 @@ func (s *Service) CreateEvent(ctx context.Context, by string, in EventSettings) 
 }
 
 // UpdateEvent replaces an event's settings and the layouts switched on; frames are kept, even on layouts
-// switched off.
+// switched off. The panel edits the studio's events too, whose collages stay their author's business.
 func (s *Service) UpdateEvent(ctx context.Context, id int64, in EventSettings) (BoothEvent, error) {
-	if err := s.validateSettings(ctx, &in); err != nil {
+	var source string
+	err := s.db.QueryRowContext(ctx, `SELECT source FROM photobooth_events WHERE id = $1`, id).Scan(&source)
+	if errors.Is(err, sql.ErrNoRows) {
+		return BoothEvent{}, errNotFound
+	}
+	if err != nil {
+		return BoothEvent{}, err
+	}
+	if err := s.validateSettings(ctx, &in, source); err != nil {
 		return BoothEvent{}, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -274,16 +312,8 @@ func (s *Service) UpdateEvent(ctx context.Context, id int64, in EventSettings) (
 		return BoothEvent{}, err
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE photobooth_events SET name = $2, event_date = $3, photo_aspect = $4,
-		countdown_seconds = $5, max_prints_per_session = $6, allow_retakes = $7, digital_share = $8,
-		attract_slideshow = $9, mirror_live_preview = $10, updated_at = now() WHERE id = $1`,
-		id, in.Name, in.Date, in.PhotoAspect, in.CountdownSeconds, in.MaxPrintsPerSession, in.AllowRetakes,
-		in.DigitalShare, in.AttractSlideshow, in.MirrorLivePreview)
-	if err != nil {
+	if err := updateSettings(ctx, tx, id, in); err != nil {
 		return BoothEvent{}, err
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return BoothEvent{}, errNotFound
 	}
 	if err := setEnabledLayouts(ctx, tx, id, in.EnabledLayouts); err != nil {
 		return BoothEvent{}, err
@@ -292,6 +322,21 @@ func (s *Service) UpdateEvent(ctx context.Context, id int64, in EventSettings) (
 		return BoothEvent{}, err
 	}
 	return s.Event(ctx, id)
+}
+
+func updateSettings(ctx context.Context, tx *sql.Tx, id int64, in EventSettings) error {
+	res, err := tx.ExecContext(ctx, `UPDATE photobooth_events SET name = $2, event_date = $3, photo_aspect = $4,
+		countdown_seconds = $5, max_prints_per_session = $6, allow_retakes = $7, digital_share = $8,
+		attract_slideshow = $9, mirror_live_preview = $10, approval_required = $11, updated_at = now() WHERE id = $1`,
+		id, in.Name, in.Date, in.PhotoAspect, in.CountdownSeconds, in.MaxPrintsPerSession, in.AllowRetakes,
+		in.DigitalShare, in.AttractSlideshow, in.MirrorLivePreview, in.ApprovalRequired)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return errNotFound
+	}
+	return nil
 }
 
 func setEnabledLayouts(ctx context.Context, tx *sql.Tx, id int64, enabled []string) error {
@@ -333,17 +378,17 @@ func (s *Service) Events(ctx context.Context) ([]BoothEvent, error) {
 	return s.listEvents(ctx, `ORDER BY event_date DESC, id DESC`)
 }
 
-// BoothEvents lists what a booth may run: events of the last BoothEventsLookback and upcoming ones, soonest
-// first.
+// BoothEvents lists what a booth may run: the panel's events of the last BoothEventsLookback and upcoming ones,
+// soonest first. The studio's events come only with their code.
 func (s *Service) BoothEvents(ctx context.Context) ([]BoothEvent, error) {
 	from := s.now().Add(-BoothEventsLookback).Format("2006-01-02")
-	return s.listEvents(ctx, `WHERE event_date >= $1 ORDER BY event_date, id`, from)
+	return s.listEvents(ctx, `WHERE source = 'panel' AND event_date >= $1 ORDER BY event_date, id`, from)
 }
 
 func (s *Service) listEvents(ctx context.Context, tail string, args ...any) ([]BoothEvent, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id, name, to_char(event_date, 'YYYY-MM-DD'), photo_aspect,
 		countdown_seconds, max_prints_per_session, allow_retakes, digital_share, attract_slideshow, mirror_live_preview,
-		created_by, created_at, updated_at FROM photobooth_events `+tail, args...)
+		approval_required, source, coalesce(code, ''), created_by, created_at, updated_at FROM photobooth_events `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -354,10 +399,11 @@ func (s *Service) listEvents(ctx context.Context, tail string, args ...any) ([]B
 	for rows.Next() {
 		var e BoothEvent
 		if err := rows.Scan(&e.ID, &e.Name, &e.Date, &e.PhotoAspect, &e.CountdownSeconds, &e.MaxPrintsPerSession,
-			&e.AllowRetakes, &e.DigitalShare, &e.AttractSlideshow, &e.MirrorLivePreview, &e.CreatedBy,
-			&e.CreatedAt, &e.UpdatedAt); err != nil {
+			&e.AllowRetakes, &e.DigitalShare, &e.AttractSlideshow, &e.MirrorLivePreview, &e.ApprovalRequired, &e.Source,
+			&e.Code, &e.CreatedBy, &e.CreatedAt, &e.UpdatedAt); err != nil {
 			return nil, err
 		}
+		e.Designs = []EventDesign{}
 		e.Layouts = []EventLayout{}
 		e.EnabledLayouts = []string{}
 		index[e.ID] = len(out)
@@ -369,6 +415,9 @@ func (s *Service) listEvents(ctx context.Context, tail string, args ...any) ([]B
 	}
 	rows.Close()
 
+	if err := s.attachEventDesigns(ctx, out, index, ids); err != nil {
+		return nil, err
+	}
 	lrows, err := s.db.QueryContext(ctx, `SELECT event_id, layout_type, enabled, frame_sha256, frame_width, frame_height,
 		length(frame_png), frame_uploaded_at FROM photobooth_event_layouts WHERE event_id = ANY($1)
 		ORDER BY event_id, layout_type`, pq.Array(ids))

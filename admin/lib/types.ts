@@ -443,6 +443,19 @@ export interface PhotoboothEventSettings {
   attract_slideshow: boolean;
   mirror_live_preview: boolean;
   enabled_layouts: string[];
+  /** Off: the pictures go straight to the event's "Photobooth" folder, published in the gallery. */
+  approval_required: boolean;
+}
+
+/** A collage of an event prepared on photobooth.transat.dev. */
+export interface PhotoboothEventDesign {
+  id: number;
+  code: string;
+  name: string;
+  revision: number;
+  photo_count: number;
+  has_preview: boolean;
+  updated_at: string;
 }
 
 export interface PhotoboothEventFrame {
@@ -455,6 +468,10 @@ export interface PhotoboothEventFrame {
 
 export interface PhotoboothEvent extends PhotoboothEventSettings {
   id: number;
+  /** Prepared here, or on photobooth.transat.dev (brought to a booth with its code, its collages as layouts). */
+  source: "panel" | "studio";
+  code?: string;
+  designs: PhotoboothEventDesign[];
   /** Layouts ever touched: switched on, or holding a frame. */
   layouts: { type: string; enabled: boolean; frame: PhotoboothEventFrame | null }[];
   created_by?: string;

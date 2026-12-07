@@ -26,6 +26,7 @@ type designBody struct {
 	Name     string          `json:"name"`
 	Preset   string          `json:"preset"`
 	Revision int             `json:"revision"`
+	EventID  int64           `json:"event_id"`
 	Document json.RawMessage `json:"document"`
 }
 
@@ -61,7 +62,7 @@ func (h *Handler) CreateDesign(c *fiber.Ctx) error {
 	if !ok {
 		return nil
 	}
-	d, err := h.svc.CreateDesign(c.UserContext(), owner(c), b.Name, b.Preset, b.Document)
+	d, err := h.svc.CreateDesign(c.UserContext(), owner(c), b.Name, b.Preset, b.Document, b.EventID)
 	if err != nil {
 		return fail(c, err)
 	}

@@ -37,6 +37,7 @@ func SetupPhotoboothRoutes(router fiber.Router, db *sql.DB, h *photoboothHandler
 	review.Get("/events/:id/frames/:type", h.EventFrame)
 	review.Put("/events/:id/frames/:type", h.UploadEventFrame)
 	review.Delete("/events/:id/frames/:type", h.DeleteEventFrame)
+	review.Get("/events/:id/designs/:design/preview", h.EventDesignPreview)
 	// Each evening's audience: sessions, QR codes scanned, album visitors.
 	review.Get("/stats", h.Stats)
 	// The booth's pictures seen from the gallery's albums (pending ones never reach the public pages).
@@ -66,6 +67,8 @@ func SetupPhotoboothRoutes(router fiber.Router, db *sql.DB, h *photoboothHandler
 	// Events prepared in the admin panel, and the booth's layout catalog the panel draws templates from.
 	booth.Get("/events", h.BoothEvents)
 	booth.Get("/events/:id/frames/:type", h.EventFrame)
+	// Events prepared in the collage studio, brought in with their code and kept in step afterwards.
+	booth.Get("/events/code/:code", h.BoothEventByCode)
 	booth.Put("/layouts", h.PublishLayouts)
 	// Collages designed on photobooth.transat.dev, fetched with the code typed in the booth's admin panel.
 	booth.Get("/designs/:code", h.BoothDesign)
@@ -94,6 +97,13 @@ func SetupPhotoboothRoutes(router fiber.Router, db *sql.DB, h *photoboothHandler
 	studio.Get("/designs/:id/assets/:asset", h.DesignAsset)
 	studio.Put("/designs/:id/preview", h.SetDesignPreview)
 	studio.Get("/designs/:id/preview", h.DesignPreview)
+	studio.Put("/designs/:id/event", h.MoveDesign)
+	// Events: a folder of collages with the event's settings, sent to a booth with the event's code.
+	studio.Get("/events", h.ListStudioEvents)
+	studio.Post("/events", h.CreateStudioEvent)
+	studio.Get("/events/:id", h.GetStudioEvent)
+	studio.Put("/events/:id", h.UpdateStudioEvent)
+	studio.Delete("/events/:id", h.DeleteStudioEvent)
 
 	// Every visitor may come through the same proxy address: limit per link, not per address.
 	perShare := limiter.New(limiter.Config{

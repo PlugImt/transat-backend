@@ -714,6 +714,9 @@ export const photoboothEventsApi = {
   /** For fetchAuthorizedImage; the hash only defeats the browser cache when the frame changes. */
   framePath: (id: number, type: string, sha256: string) =>
     `/admin/photobooth/events/${id}/frames/${encodeURIComponent(type)}?v=${sha256.slice(0, 12)}`,
+  /** For fetchAuthorizedImage: the thumbnail of a collage of a studio event. */
+  designPreviewPath: (id: number, designId: number, revision: number) =>
+    `/admin/photobooth/events/${id}/designs/${designId}/preview?v=${revision}`,
 };
 
 /** Albums created from the Photos Drive: list them, hide or show them in the app and on transat.dev. */

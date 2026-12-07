@@ -124,6 +124,7 @@ type DesignSummary struct {
 	Code          string     `json:"code"`
 	Name          string     `json:"name"`
 	Preset        string     `json:"preset"`
+	EventID       *int64     `json:"event_id"`
 	Revision      int        `json:"revision"`
 	Width         int        `json:"width"`
 	Height        int        `json:"height"`
@@ -325,7 +326,7 @@ func cleanDesignName(name string) string {
 
 // ---- Storage --------------------------------------------------------------------------------------------
 
-const designColumns = `id, code, name, preset, revision, document, preview_jpeg IS NOT NULL, applied_count, last_applied_at,
+const designColumns = `id, code, name, preset, event_id, revision, document, preview_jpeg IS NOT NULL, applied_count, last_applied_at,
 	created_at, updated_at, expires_at`
 
 type rowScanner interface{ Scan(dest ...any) error }
@@ -333,7 +334,7 @@ type rowScanner interface{ Scan(dest ...any) error }
 func scanDesign(r rowScanner) (Design, error) {
 	var d Design
 	var raw []byte
-	err := r.Scan(&d.ID, &d.Code, &d.Name, &d.Preset, &d.Revision, &raw, &d.HasPreview, &d.AppliedCount,
+	err := r.Scan(&d.ID, &d.Code, &d.Name, &d.Preset, &d.EventID, &d.Revision, &raw, &d.HasPreview, &d.AppliedCount,
 		&d.LastAppliedAt, &d.CreatedAt, &d.UpdatedAt, &d.ExpiresAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return d, errDesignNotFound
@@ -411,8 +412,9 @@ func (s *Service) Design(ctx context.Context, owner string, id int64) (Design, e
 	return d, err
 }
 
-// CreateDesign files a new design for [owner], with a fresh code.
-func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, raw []byte) (Design, error) {
+// CreateDesign files a new design for [owner], with a fresh code, in one of their studio events if [eventID] is
+// not 0.
+func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, raw []byte, eventID int64) (Design, error) {
 	if owner == "" {
 		return Design{}, &Error{Status: 401, Message: "log in first"}
 	}
@@ -431,6 +433,13 @@ func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, 
 	if count >= maxDesignsPerUser {
 		return Design{}, conflict("you already have %d designs: delete some first", maxDesignsPerUser)
 	}
+	var event *int64
+	if eventID != 0 {
+		if err := s.requireEventRoom(ctx, owner, eventID); err != nil {
+			return Design{}, err
+		}
+		event = &eventID
+	}
 	stored, err := json.Marshal(doc)
 	if err != nil {
 		return Design{}, err
@@ -443,9 +452,9 @@ func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, 
 		}
 		var id int64
 		err = s.db.QueryRowContext(ctx, `INSERT INTO photobooth_designs (code, owner_email, name, preset, document,
-			created_at, updated_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $6, $7)
+			event_id, created_at, updated_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
 			ON CONFLICT (code) DO NOTHING RETURNING id`,
-			code, owner, cleanDesignName(name), preset, stored, now, now.Add(DesignLifetime)).Scan(&id)
+			code, owner, cleanDesignName(name), preset, stored, event, now, now.Add(DesignLifetime)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // that code is taken: draw another
 		}
@@ -532,8 +541,13 @@ func (s *Service) DuplicateDesign(ctx context.Context, owner string, id int64) (
 	if err != nil {
 		return Design{}, err
 	}
+	// The copy stays in the original's event while that one has room.
+	var eventID int64
+	if src.EventID != nil && s.requireEventRoom(ctx, owner, *src.EventID) == nil {
+		eventID = *src.EventID
+	}
 	copyDesign, err := s.CreateDesign(ctx, owner, truncateRunes(src.Name+" (copie)", 60), src.Preset, []byte(`{"width":`+
-		strconv.Itoa(src.Document.Width)+`,"height":`+strconv.Itoa(src.Document.Height)+`,"layers":[]}`))
+		strconv.Itoa(src.Document.Width)+`,"height":`+strconv.Itoa(src.Document.Height)+`,"layers":[]}`), eventID)
 	if err != nil {
 		return Design{}, err
 	}

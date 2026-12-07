@@ -76,6 +76,8 @@ type Event struct {
 	Name       string
 	Date       string // yyyy-mm-dd
 	LayoutType string
+	// EventID is the server's event the booth runs, if it came from the server (0: one made on the booth).
+	EventID int64
 }
 
 // StartRequest describes the file the booth is about to send.
@@ -224,7 +226,16 @@ func (s *Service) ensureShoot(ctx context.Context, device, sessionID string, e E
 	if !errors.Is(err, sql.ErrNoRows) {
 		return shoot{}, err
 	}
-	folder, err := s.resolveFolder(ctx, date, name)
+	publish, err := s.eventPublishesDirectly(ctx, e.EventID)
+	if err != nil {
+		return shoot{}, err
+	}
+	var folder string
+	if publish {
+		folder, err = s.publishedFolder(ctx, date, name)
+	} else {
+		folder, err = s.resolveFolder(ctx, date, name)
+	}
 	if err != nil {
 		return shoot{}, fmt.Errorf("resolve drive folder: %w", err)
 	}
@@ -637,6 +648,27 @@ func (s *Service) resolveFolder(ctx context.Context, date time.Time, eventName s
 }
 
 // childFolder returns the first child folder accepted by match (by name order), creating createName otherwise.
+// publishedFolder returns the event's "Photobooth" folder, for an event whose pictures need no approval: the
+// gallery indexes them on its next sync.
+func (s *Service) publishedFolder(ctx context.Context, date time.Time, eventName string) (string, error) {
+	s.folderMu.Lock()
+	defer s.folderMu.Unlock()
+	year := SchoolYear(date)
+	yearID, err := s.childFolder(ctx, s.rootID, year, func(n string) bool { return IsSchoolYearFolder(n, year) })
+	if err != nil {
+		return "", err
+	}
+	eventID, err := s.childFolder(ctx, yearID, EventFolderName(date, eventName), func(n string) bool {
+		return MatchesEventFolder(n, date, eventName)
+	})
+	if err != nil {
+		return "", err
+	}
+	return s.childFolder(ctx, eventID, PhotoboothFolderName, func(n string) bool {
+		return NameKey(n) == NameKey(PhotoboothFolderName)
+	})
+}
+
 func (s *Service) childFolder(ctx context.Context, parentID, createName string, match func(string) bool) (string, error) {
 	children, err := s.drive.ListChildFolders(ctx, parentID)
 	if err != nil {
