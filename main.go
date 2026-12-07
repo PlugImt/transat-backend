@@ -217,12 +217,22 @@ func main() {
 	} else {
 		log.Println("Info: ℹ️ Photo deletion from reports disabled: PHOTOS_WRITE_CREDENTIALS_JSON is not set")
 	}
-	// One-click decision links and a preview of the photo in the emails: they need the API's public address.
-	if base := firstEnv("API_PUBLIC_URL"); base != "" {
-		photoReportService.SetLinks(base, firstEnv("PHOTO_REPORT_LINK_SECRET", "JWT_SECRET"))
-	} else {
-		log.Println("Info: ℹ️ Photo report email links disabled: API_PUBLIC_URL is not set")
+	// One-click decision links and a preview of the photo in the emails, at the API's public address:
+	// API_PUBLIC_URL, else the service's Railway domain, else the production API.
+	apiURL := firstEnv("API_PUBLIC_URL")
+	if apiURL == "" {
+		if domain := firstEnv("RAILWAY_PUBLIC_DOMAIN"); domain != "" {
+			apiURL = "https://" + domain
+		} else {
+			apiURL = "https://api.transat.dev"
+		}
 	}
+	linkSecret := firstEnv("PHOTO_REPORT_LINK_SECRET")
+	if linkSecret == "" {
+		linkSecret = string(jwtSecret)
+	}
+	photoReportService.SetLinks(apiURL, linkSecret)
+	log.Printf("Info: ℹ️ Photo report email links point to %s", apiURL)
 	photoReports := reportHandler.NewHandler(photoReportService).WithMedia(photosMedia)
 	if _, err := c.AddFunc("@every 5m", func() {
 		if _, err := photoReportService.DeliverDue(context.Background()); err != nil {

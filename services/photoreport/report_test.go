@@ -765,12 +765,15 @@ func TestEmailTemplateEscapesUserTextInEveryLanguage(t *testing.T) {
 			}
 		}
 	}
-	// Without comment, event and club the email still reads well and links to the photo.
+	// Without comment, event and club the email still reads well, and never links to the Drive.
 	_, body := renderEmail(t, "fr", EmailData{SubjectTitle: "x.jpg", ReasonCode: "other", PhotoName: "x.jpg", PhotoURL: "https://drive.example/f", SubmittedAt: "now"})
-	for _, want := range []string{"Aucun commentaire", "Aucun club associ", "https://drive.example/f", "administrateurs"} {
+	for _, want := range []string{"Aucun commentaire", "Aucun club associ", "administrateurs"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q", want)
 		}
+	}
+	if strings.Contains(body, "drive.example") {
+		t.Fatal("the email must not link to the Drive")
 	}
 }
 
