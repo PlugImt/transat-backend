@@ -349,7 +349,8 @@ func setEnabledLayouts(ctx context.Context, tx *sql.Tx, id int64, enabled []stri
 	return err
 }
 
-// DeleteEvent removes an event and its frames. The booths keep their copy (and the photos taken with it).
+// DeleteEvent removes an event and its frames, and a studio event's collages. The booths keep their copy (and the
+// photos taken with it).
 func (s *Service) DeleteEvent(ctx context.Context, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM photobooth_events WHERE id = $1`, id)
 	if err != nil {

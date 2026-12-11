@@ -38,12 +38,22 @@ func jpegOf(t *testing.T) []byte {
 	return b.Bytes()
 }
 
+// studioEvent files an event for [owner], where its collages go.
+func studioEvent(t *testing.T, svc *Service, owner string) int64 {
+	t.Helper()
+	e, err := svc.CreateStudioEvent(context.Background(), owner, StudioEventInput{Name: "Gala", Date: "2026-11-20"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return e.ID
+}
+
 func TestDesignLifecycle(t *testing.T) {
 	svc, _ := setup(t)
 	ctx := context.Background()
 	const alice, bob = "alice@imt-atlantique.net", "bob@imt-atlantique.net"
 
-	d, err := svc.CreateDesign(ctx, alice, "  Soirée   Gala ", "GRID_2X2", designJSON(t, twoPhotos()), 0)
+	d, err := svc.CreateDesign(ctx, alice, "  Soirée   Gala ", "GRID_2X2", designJSON(t, twoPhotos()), studioEvent(t, svc, alice))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +126,7 @@ func TestDesignLifecycle(t *testing.T) {
 		t.Fatalf("PNG preview accepted: %v", err)
 	}
 	dup, err := svc.DuplicateDesign(ctx, alice, d.ID)
-	if err != nil || dup.Code == d.Code || len(dup.Assets) != 1 || dup.Document.Background.Asset == asset.ID ||
+	if err != nil || dup.Code == d.Code || dup.EventID != d.EventID || len(dup.Assets) != 1 || dup.Document.Background.Asset == asset.ID ||
 		dup.Document.Layers[2].Asset != dup.Assets[0].ID {
 		t.Fatalf("duplicate %+v %v", dup, err)
 	}
@@ -147,7 +157,7 @@ func TestBoothNeedsPhotosNumberedWithoutGaps(t *testing.T) {
 	svc, _ := setup(t)
 	ctx := context.Background()
 	empty := DesignDocument{Width: 1200, Height: 1800}
-	d, err := svc.CreateDesign(ctx, "a@b.c", "", "", designJSON(t, empty), 0)
+	d, err := svc.CreateDesign(ctx, "a@b.c", "", "", designJSON(t, empty), studioEvent(t, svc, "a@b.c"))
 	if err != nil || d.Name != "Mon collage" {
 		t.Fatalf("%+v %v", d, err)
 	}

@@ -9,8 +9,8 @@ import (
 	pb "github.com/plugimt/transat-backend/services/photobooth"
 )
 
-// The collage studio (photobooth.transat.dev): any logged-in user edits their own designs. Booths fetch a design
-// with its code.
+// The collage studio (photobooth.transat.dev): any logged-in user edits their own designs, each in one of their
+// events. Booths read the event with its code, then fetch each of its designs with the design's internal code.
 
 func owner(c *fiber.Ctx) string {
 	email, _ := c.Locals("email").(string)
@@ -56,7 +56,7 @@ func (h *Handler) ListDesigns(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"designs": list, "lifetime_days": int(pb.DesignLifetime.Hours() / 24)})
 }
 
-// CreateDesign handles POST /photobooth/studio/designs.
+// CreateDesign handles POST /photobooth/studio/designs; "event_id" (one of the user's events) is required.
 func (h *Handler) CreateDesign(c *fiber.Ctx) error {
 	b, ok := parseDesignBody(c)
 	if !ok {

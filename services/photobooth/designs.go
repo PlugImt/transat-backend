@@ -22,9 +22,12 @@ import (
 )
 
 // Designs are collages made by users on photobooth.transat.dev: a 10x15 cm sheet with a background and layers
-// (the guests' photos, pictures, texts drawn as pictures) in any order, position, size and angle. A booth fetches
-// one with its 6-character code, typed in its admin panel: whoever can open that panel may use any design, with no
-// review. Designs are deleted DesignLifetime after they were created.
+// (the guests' photos, pictures, texts drawn as pictures) in any order, position, size and angle. Every design
+// belongs to one of its author's studio events (see studio_events.go): the event's code, typed on a booth, is the
+// only code the author sees. Each design keeps an internal 6-character code, which the booths use to download it
+// after reading the event (and which booths installed before events still accept on their own). Whoever can open a
+// booth's admin panel may use any design, with no review. Designs are deleted DesignLifetime after they were
+// created.
 
 const (
 	DesignLifetime = 365 * 24 * time.Hour
@@ -124,7 +127,7 @@ type DesignSummary struct {
 	Code          string     `json:"code"`
 	Name          string     `json:"name"`
 	Preset        string     `json:"preset"`
-	EventID       *int64     `json:"event_id"`
+	EventID       int64      `json:"event_id"`
 	Revision      int        `json:"revision"`
 	Width         int        `json:"width"`
 	Height        int        `json:"height"`
@@ -412,11 +415,13 @@ func (s *Service) Design(ctx context.Context, owner string, id int64) (Design, e
 	return d, err
 }
 
-// CreateDesign files a new design for [owner], with a fresh code, in one of their studio events if [eventID] is
-// not 0.
+// CreateDesign files a new design for [owner] in [eventID], one of their studio events with room left.
 func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, raw []byte, eventID int64) (Design, error) {
 	if owner == "" {
 		return Design{}, &Error{Status: 401, Message: "log in first"}
+	}
+	if eventID <= 0 {
+		return Design{}, invalid("a collage belongs to an event: create or choose the event first")
 	}
 	if !presetRe.MatchString(preset) {
 		return Design{}, invalid("invalid preset")
@@ -433,12 +438,8 @@ func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, 
 	if count >= maxDesignsPerUser {
 		return Design{}, conflict("you already have %d designs: delete some first", maxDesignsPerUser)
 	}
-	var event *int64
-	if eventID != 0 {
-		if err := s.requireEventRoom(ctx, owner, eventID); err != nil {
-			return Design{}, err
-		}
-		event = &eventID
+	if err := s.requireEventRoom(ctx, owner, eventID); err != nil {
+		return Design{}, err
 	}
 	stored, err := json.Marshal(doc)
 	if err != nil {
@@ -454,11 +455,15 @@ func (s *Service) CreateDesign(ctx context.Context, owner, name, preset string, 
 		err = s.db.QueryRowContext(ctx, `INSERT INTO photobooth_designs (code, owner_email, name, preset, document,
 			event_id, created_at, updated_at, expires_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $7, $8)
 			ON CONFLICT (code) DO NOTHING RETURNING id`,
-			code, owner, cleanDesignName(name), preset, stored, event, now, now.Add(DesignLifetime)).Scan(&id)
+			code, owner, cleanDesignName(name), preset, stored, eventID, now, now.Add(DesignLifetime)).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue // that code is taken: draw another
 		}
 		if err != nil {
+			return Design{}, err
+		}
+		// The booths notice the new collage through the event's date.
+		if err := s.touchEvents(ctx, eventID); err != nil {
 			return Design{}, err
 		}
 		return s.Design(ctx, owner, id)
@@ -502,6 +507,11 @@ func (s *Service) UpdateDesign(ctx context.Context, owner string, id int64, name
 		updated_at = $4 WHERE id = $1`, id, cleanDesignName(name), stored, s.now()); err != nil {
 		return Design{}, err
 	}
+	// The booths notice the change through the event's date (and the collage's revision).
+	if _, err := tx.ExecContext(ctx, `UPDATE photobooth_events SET updated_at = now()
+		WHERE id = (SELECT event_id FROM photobooth_designs WHERE id = $1)`, id); err != nil {
+		return Design{}, err
+	}
 	// Pictures no layer uses any more, once the editor's undo can no longer want them.
 	keep := []int64{}
 	for a := range doc.usedAssets() {
@@ -519,19 +529,22 @@ func (s *Service) UpdateDesign(ctx context.Context, owner string, id int64, name
 	return s.Design(ctx, owner, id)
 }
 
-// DeleteDesign removes a design and its pictures; booths keep the copy they have.
+// DeleteDesign removes a design and its pictures; booths keep the copy they have until they refresh the event.
 func (s *Service) DeleteDesign(ctx context.Context, owner string, id int64) error {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM photobooth_designs WHERE id = $1 AND owner_email = $2`, id, owner)
+	var eventID int64
+	err := s.db.QueryRowContext(ctx, `DELETE FROM photobooth_designs WHERE id = $1 AND owner_email = $2 RETURNING event_id`,
+		id, owner).Scan(&eventID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errDesignNotFound
+	}
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return errDesignNotFound
-	}
-	return nil
+	return s.touchEvents(ctx, eventID)
 }
 
-// DuplicateDesign copies a design and its pictures under a new code; the copy lives a full year.
+// DuplicateDesign copies a design and its pictures into the same event (which must have room left); the copy lives
+// a full year.
 func (s *Service) DuplicateDesign(ctx context.Context, owner string, id int64) (Design, error) {
 	src, err := s.Design(ctx, owner, id)
 	if err != nil {
@@ -541,13 +554,8 @@ func (s *Service) DuplicateDesign(ctx context.Context, owner string, id int64) (
 	if err != nil {
 		return Design{}, err
 	}
-	// The copy stays in the original's event while that one has room.
-	var eventID int64
-	if src.EventID != nil && s.requireEventRoom(ctx, owner, *src.EventID) == nil {
-		eventID = *src.EventID
-	}
 	copyDesign, err := s.CreateDesign(ctx, owner, truncateRunes(src.Name+" (copie)", 60), src.Preset, []byte(`{"width":`+
-		strconv.Itoa(src.Document.Width)+`,"height":`+strconv.Itoa(src.Document.Height)+`,"layers":[]}`), eventID)
+		strconv.Itoa(src.Document.Width)+`,"height":`+strconv.Itoa(src.Document.Height)+`,"layers":[]}`), src.EventID)
 	if err != nil {
 		return Design{}, err
 	}

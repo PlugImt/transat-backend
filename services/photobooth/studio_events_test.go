@@ -28,16 +28,23 @@ func TestStudioEventHoldsCollagesAndReachesTheBoothByCode(t *testing.T) {
 		t.Fatalf("21 prints: %v", err)
 	}
 
-	// Collages go in at creation or later, up to the booth's slots.
+	// Every collage is created in one of its author's events, up to the booth's slots.
+	if _, err := svc.CreateDesign(ctx, alice, "Sans événement", "", designJSON(t, twoPhotos()), 0); status(err) != 400 {
+		t.Fatalf("collage without an event: %v", err)
+	}
 	first, err := svc.CreateDesign(ctx, alice, "Un", "", designJSON(t, twoPhotos()), e.ID)
-	if err != nil || first.EventID == nil || *first.EventID != e.ID {
+	if err != nil || first.EventID != e.ID {
 		t.Fatalf("design in event %+v %v", first.DesignSummary, err)
 	}
 	if _, err := svc.CreateDesign(ctx, bob, "Intrus", "", designJSON(t, twoPhotos()), e.ID); status(err) != 404 {
 		t.Fatalf("someone else's event: %v", err)
 	}
+	other, err := svc.CreateStudioEvent(ctx, alice, StudioEventInput{Name: "Bal", Date: "2026-12-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 1; i < MaxEventDesigns; i++ {
-		d, err := svc.CreateDesign(ctx, alice, fmt.Sprint("Libre ", i), "", designJSON(t, twoPhotos()), 0)
+		d, err := svc.CreateDesign(ctx, alice, fmt.Sprint("Collage ", i), "", designJSON(t, twoPhotos()), other.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -45,15 +52,24 @@ func TestStudioEventHoldsCollagesAndReachesTheBoothByCode(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	extra, _ := svc.CreateDesign(ctx, alice, "En trop", "", designJSON(t, twoPhotos()), 0)
-	if _, err := svc.SetDesignEvent(ctx, alice, extra.ID, e.ID); status(err) != 409 {
+	if _, err := svc.CreateDesign(ctx, alice, "En trop", "", designJSON(t, twoPhotos()), e.ID); status(err) != 409 {
 		t.Fatalf("seventh collage: %v", err)
 	}
-	if dup, err := svc.DuplicateDesign(ctx, alice, first.ID); err != nil || dup.EventID != nil {
-		t.Fatalf("duplicate of a full event's collage stays loose: %+v %v", dup.DesignSummary, err)
+	extra, _ := svc.CreateDesign(ctx, alice, "En trop", "", designJSON(t, twoPhotos()), other.ID)
+	if _, err := svc.SetDesignEvent(ctx, alice, extra.ID, e.ID); status(err) != 409 {
+		t.Fatalf("seventh collage moved in: %v", err)
 	}
-	if out, err := svc.SetDesignEvent(ctx, alice, first.ID, 0); err != nil || out.EventID != nil {
-		t.Fatalf("taken out: %v", err)
+	if _, err := svc.DuplicateDesign(ctx, alice, first.ID); status(err) != 409 {
+		t.Fatalf("duplicate in a full event: %v", err)
+	}
+	if _, err := svc.SetDesignEvent(ctx, alice, first.ID, 0); status(err) != 400 {
+		t.Fatalf("taken out of every event: %v", err)
+	}
+	if err := svc.DeleteDesign(ctx, alice, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	if dup, err := svc.DuplicateDesign(ctx, alice, extra.ID); err != nil || dup.EventID != other.ID {
+		t.Fatalf("duplicate stays in its event: %+v %v", dup.DesignSummary, err)
 	}
 
 	// The booth gets the event and its collages from the code, typed loosely.
@@ -64,6 +80,15 @@ func TestStudioEventHoldsCollagesAndReachesTheBoothByCode(t *testing.T) {
 	if got.ID != e.ID || len(got.Designs) != MaxEventDesigns-1 || got.Designs[0].Code == "" || got.Designs[0].PhotoCount != 2 {
 		t.Fatalf("booth event %+v", got)
 	}
+	// One code for the whole event: each collage's internal code still downloads it, for the booths.
+	for _, d := range got.Designs {
+		if d.Code == e.Code {
+			t.Fatalf("a collage shares the event's code")
+		}
+		if b, err := svc.BoothDesignByCode(ctx, d.Code); err != nil || b.Name != d.Name {
+			t.Fatalf("collage %s of the event: %+v %v", d.Code, b, err)
+		}
+	}
 	if _, err := svc.BoothEventByCode(ctx, "ZZZZZZ"); status(err) != 404 {
 		t.Fatalf("unknown code: %v", err)
 	}
@@ -71,7 +96,7 @@ func TestStudioEventHoldsCollagesAndReachesTheBoothByCode(t *testing.T) {
 	if list, _ := svc.BoothEvents(ctx); len(list) != 0 {
 		t.Fatalf("studio event listed to the booths: %+v", list)
 	}
-	if list, _ := svc.Events(ctx); len(list) != 1 || list[0].Code != e.Code {
+	if list, _ := svc.Events(ctx); len(list) != 2 {
 		t.Fatalf("panel list %+v", list)
 	}
 
@@ -89,12 +114,18 @@ func TestStudioEventHoldsCollagesAndReachesTheBoothByCode(t *testing.T) {
 		t.Fatalf("someone else's edit: %v", err)
 	}
 
-	// Deleting the event leaves its collages to their author.
+	// Deleting the event deletes its collages, and only them.
+	if err := svc.DeleteStudioEvent(ctx, bob, e.ID); status(err) != 404 {
+		t.Fatalf("someone else's delete: %v", err)
+	}
 	if err := svc.DeleteStudioEvent(ctx, alice, e.ID); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := svc.Design(ctx, alice, got.Designs[0].ID); err != nil || d.EventID != nil {
-		t.Fatalf("collage after its event: %+v %v", d.DesignSummary, err)
+	if _, err := svc.Design(ctx, alice, got.Designs[0].ID); status(err) != 404 {
+		t.Fatalf("collage survived its event: %v", err)
+	}
+	if list, _ := svc.Designs(ctx, alice); len(list) != 2 {
+		t.Fatalf("the other event's collages: %+v", list)
 	}
 }
 

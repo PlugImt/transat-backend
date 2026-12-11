@@ -79,7 +79,7 @@ func (h *Handler) UpdateStudioEvent(c *fiber.Ctx) error {
 	return c.JSON(e)
 }
 
-// DeleteStudioEvent handles DELETE /photobooth/studio/events/:id.
+// DeleteStudioEvent handles DELETE /photobooth/studio/events/:id: the event and its collages.
 func (h *Handler) DeleteStudioEvent(c *fiber.Ctx) error {
 	id, ok := eventID(c)
 	if !ok {
@@ -91,7 +91,8 @@ func (h *Handler) DeleteStudioEvent(c *fiber.Ctx) error {
 	return c.JSON(fiber.Map{"ok": true})
 }
 
-// MoveDesign handles PUT /photobooth/studio/designs/:id/event: {"event_id": n}, 0 takes it out of its event.
+// MoveDesign handles PUT /photobooth/studio/designs/:id/event: {"event_id": n} moves it to another of the author's
+// events (a collage never leaves events altogether).
 func (h *Handler) MoveDesign(c *fiber.Ctx) error {
 	id, found := designID(c)
 	if !found {

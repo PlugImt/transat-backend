@@ -8,9 +8,10 @@ import (
 	"github.com/lib/pq"
 )
 
-// Events prepared on photobooth.transat.dev: a folder of collages with the event's name, date, print limit and
-// whether its pictures wait for an approval. A booth brings one in with the event's code and keeps it in step;
-// the admin panel sees and edits them like its own.
+// Events prepared on photobooth.transat.dev: a folder of collages (every collage is in one, at most
+// MaxEventDesigns) with the event's name, date, print limit and whether its pictures wait for an approval. The
+// event's code is the only code the author sees: a booth brings the event in with it, gets every collage of the
+// event, and keeps them in step when it refreshes the event. The admin panel sees and edits them like its own.
 
 const (
 	// MaxEventDesigns is what a booth can hold: its custom layout slots.
@@ -126,7 +127,8 @@ func (s *Service) UpdateStudioEvent(ctx context.Context, owner string, id int64,
 	return s.StudioEvent(ctx, owner, id)
 }
 
-// DeleteStudioEvent removes one of the author's events; its collages stay, loose. The booths keep their copy.
+// DeleteStudioEvent removes one of the author's events and its collages (the studio asks first). The booths keep
+// their copy.
 func (s *Service) DeleteStudioEvent(ctx context.Context, owner string, id int64) error {
 	res, err := s.db.ExecContext(ctx, `DELETE FROM photobooth_events WHERE id = $1 AND source = 'studio' AND created_by = $2`,
 		id, owner)
@@ -157,43 +159,36 @@ func (s *Service) requireEventRoom(ctx context.Context, owner string, eventID in
 	return nil
 }
 
-// SetDesignEvent moves one of the author's designs into one of their events, or out of any with 0.
+// SetDesignEvent moves one of the author's designs into another of their events, which must have room left. A
+// collage never leaves events altogether.
 func (s *Service) SetDesignEvent(ctx context.Context, owner string, designID, eventID int64) (Design, error) {
+	if eventID <= 0 {
+		return Design{}, invalid("a collage always belongs to an event")
+	}
 	d, err := s.Design(ctx, owner, designID)
 	if err != nil {
 		return Design{}, err
 	}
-	if d.EventID != nil && *d.EventID == eventID {
+	if d.EventID == eventID {
 		return d, nil
 	}
-	var event *int64
-	if eventID != 0 {
-		if err := s.requireEventRoom(ctx, owner, eventID); err != nil {
-			return Design{}, err
-		}
-		event = &eventID
-	}
-	if _, err := s.db.ExecContext(ctx, `UPDATE photobooth_designs SET event_id = $3 WHERE id = $1 AND owner_email = $2`,
-		designID, owner, event); err != nil {
+	if err := s.requireEventRoom(ctx, owner, eventID); err != nil {
 		return Design{}, err
 	}
-	// The booths notice the change through the events' dates.
-	if _, err := s.db.ExecContext(ctx, `UPDATE photobooth_events SET updated_at = now() WHERE id = ANY($1)`,
-		pq.Array(nonZero(eventID, d.EventID))); err != nil {
+	if _, err := s.db.ExecContext(ctx, `UPDATE photobooth_designs SET event_id = $3 WHERE id = $1 AND owner_email = $2`,
+		designID, owner, eventID); err != nil {
+		return Design{}, err
+	}
+	if err := s.touchEvents(ctx, eventID, d.EventID); err != nil {
 		return Design{}, err
 	}
 	return s.Design(ctx, owner, designID)
 }
 
-func nonZero(id int64, other *int64) []int64 {
-	out := []int64{}
-	if id != 0 {
-		out = append(out, id)
-	}
-	if other != nil {
-		out = append(out, *other)
-	}
-	return out
+// touchEvents dates a change of the events' collages: the booths notice it through the events' dates.
+func (s *Service) touchEvents(ctx context.Context, ids ...int64) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE photobooth_events SET updated_at = now() WHERE id = ANY($1)`, pq.Array(ids))
+	return err
 }
 
 // BoothEventByCode returns the studio event a code names, with its collages, for a booth to bring it in or
@@ -226,7 +221,7 @@ func (s *Service) attachEventDesigns(ctx context.Context, out []BoothEvent, inde
 		if err != nil {
 			return err
 		}
-		e := &out[index[*d.EventID]]
+		e := &out[index[d.EventID]]
 		e.Designs = append(e.Designs, EventDesign{ID: d.ID, Code: d.Code, Name: d.Name, Revision: d.Revision,
 			PhotoCount: d.PhotoCount, HasPreview: d.HasPreview, UpdatedAt: d.UpdatedAt})
 	}
