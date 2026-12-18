@@ -2,6 +2,7 @@ package profile
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -40,7 +41,12 @@ const profileSelect = `
 		COALESCE(p.emoji, ''),
 		COALESCE(p.interests, '{}'),
 		COALESCE(p.decoration_image_ids, '{}'),
-		COALESCE(p.decoration_emojis, '{}')
+		COALESCE(p.decoration_emojis, '{}'),
+		COALESCE(p.pronouns, ''),
+		COALESCE(p.hometown, ''),
+		COALESCE(p.accent_color, ''),
+		COALESCE(p.socials, '{}'::jsonb)::text,
+		COALESCE(p.prompts, '[]'::jsonb)::text
 	FROM newf n
 	LEFT JOIN user_profiles p ON p.email = n.email
 	WHERE EXISTS (
@@ -61,6 +67,7 @@ func (h *ProfileHandler) load(filter string, arg string, viewerEmail string) (*m
 		interests                  []string
 		decorationImageIDs         []int64
 		decorationEmojis           []string
+		socials, prompts           string
 	)
 
 	err := h.DB.QueryRow(profileSelect+" AND "+filter, arg).Scan(
@@ -68,6 +75,7 @@ func (h *ProfileHandler) load(filter string, arg string, viewerEmail string) (*m
 		&picture, &formation, &graduationYear, &campus, &profile.JoinedAt,
 		&profile.Bio, &profile.Emoji, pq.Array(&interests),
 		pq.Array(&decorationImageIDs), pq.Array(&decorationEmojis),
+		&profile.Pronouns, &profile.Hometown, &profile.AccentColor, &socials, &prompts,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, errProfileNotFound
@@ -92,6 +100,14 @@ func (h *ProfileHandler) load(filter string, arg string, viewerEmail string) (*m
 	profile.DecorationEmojis = decorationEmojis
 	if profile.DecorationEmojis == nil {
 		profile.DecorationEmojis = []string{}
+	}
+	profile.Socials = map[string]string{}
+	if err := json.Unmarshal([]byte(socials), &profile.Socials); err != nil || profile.Socials == nil {
+		profile.Socials = map[string]string{}
+	}
+	profile.Prompts = []models.ProfilePrompt{}
+	if err := json.Unmarshal([]byte(prompts), &profile.Prompts); err != nil || profile.Prompts == nil {
+		profile.Prompts = []models.ProfilePrompt{}
 	}
 	if err := h.loadDecorationImages(&profile, email, decorationImageIDs); err != nil {
 		return nil, err
@@ -141,16 +157,21 @@ func (h *ProfileHandler) loadDecorationImages(profile *models.PublicProfile, ema
 func (h *ProfileHandler) loadActivity(profile *models.PublicProfile, email string) error {
 	profile.Clubs = []models.ProfileClub{}
 
+	// Clubs the user belongs to, leads (respo role) or holds a title in; leads and titles first.
 	rows, err := h.DB.Query(`
-		SELECT c.id_clubs, c.name, COALESCE(c.picture, ''), EXISTS (
-			SELECT 1 FROM newf_roles nr
-			JOIN roles r ON nr.id_roles = r.id_roles
-			WHERE nr.email = cm.email AND r.name = LOWER(REPLACE(c.name, ' ', '')) || '_respo'
-		) AS is_respo
-		FROM clubs_members cm
-		JOIN clubs c ON c.id_clubs = cm.id_clubs
-		WHERE cm.email = $1
-		ORDER BY is_respo DESC, c.name
+		SELECT c.id_clubs, c.name, COALESCE(c.picture, ''), lead.is_respo, t.title
+		FROM clubs c
+		LEFT JOIN club_titles t ON t.id_clubs = c.id_clubs AND t.email = $1
+		CROSS JOIN LATERAL (
+			SELECT EXISTS (
+				SELECT 1 FROM newf_roles nr
+				JOIN roles r ON nr.id_roles = r.id_roles
+				WHERE nr.email = $1 AND r.name = LOWER(REPLACE(c.name, ' ', '')) || '_respo'
+			) AS is_respo
+		) lead
+		WHERE lead.is_respo OR t.title IS NOT NULL
+			OR EXISTS (SELECT 1 FROM clubs_members cm WHERE cm.id_clubs = c.id_clubs AND cm.email = $1)
+		ORDER BY lead.is_respo DESC, (t.title IS NULL), c.name
 	`, email)
 	if err != nil {
 		return err
@@ -158,9 +179,11 @@ func (h *ProfileHandler) loadActivity(profile *models.PublicProfile, email strin
 	defer rows.Close()
 	for rows.Next() {
 		var club models.ProfileClub
-		if err := rows.Scan(&club.ID, &club.Name, &club.Picture, &club.IsRespo); err != nil {
+		var title sql.NullString
+		if err := rows.Scan(&club.ID, &club.Name, &club.Picture, &club.IsRespo, &title); err != nil {
 			return err
 		}
+		club.Title = nullable(title)
 		profile.Clubs = append(profile.Clubs, club)
 	}
 	if err := rows.Err(); err != nil {
@@ -280,18 +303,36 @@ func (h *ProfileHandler) UpdateMyProfile(c *fiber.Ctx) error {
 	if req.DecorationEmojis != nil {
 		decorationEmojis = pq.Array(*req.DecorationEmojis)
 	}
+	var socials, prompts interface{}
+	if req.Socials != nil {
+		raw, _ := json.Marshal(*req.Socials)
+		socials = string(raw)
+	}
+	if req.Prompts != nil {
+		raw, _ := json.Marshal(*req.Prompts)
+		prompts = string(raw)
+	}
 	_, err := h.DB.Exec(`
-		INSERT INTO user_profiles (email, bio, emoji, interests, decoration_image_ids, decoration_emojis)
+		INSERT INTO user_profiles (email, bio, emoji, interests, decoration_image_ids, decoration_emojis,
+			pronouns, hometown, accent_color, socials, prompts)
 		VALUES ($1, COALESCE($2::text, ''), COALESCE($3::text, ''), COALESCE($4::text[], '{}'),
-			COALESCE($5::integer[], '{}'), COALESCE($6::text[], '{}'))
+			COALESCE($5::integer[], '{}'), COALESCE($6::text[], '{}'),
+			COALESCE($7::text, ''), COALESCE($8::text, ''), COALESCE($9::text, ''),
+			COALESCE($10::jsonb, '{}'), COALESCE($11::jsonb, '[]'))
 		ON CONFLICT (email) DO UPDATE SET
 			bio = COALESCE($2::text, user_profiles.bio),
 			emoji = COALESCE($3::text, user_profiles.emoji),
 			interests = COALESCE($4::text[], user_profiles.interests),
 			decoration_image_ids = COALESCE($5::integer[], user_profiles.decoration_image_ids),
 			decoration_emojis = COALESCE($6::text[], user_profiles.decoration_emojis),
+			pronouns = COALESCE($7::text, user_profiles.pronouns),
+			hometown = COALESCE($8::text, user_profiles.hometown),
+			accent_color = COALESCE($9::text, user_profiles.accent_color),
+			socials = COALESCE($10::jsonb, user_profiles.socials),
+			prompts = COALESCE($11::jsonb, user_profiles.prompts),
 			updated_at = CURRENT_TIMESTAMP
-	`, email, req.Bio, req.Emoji, interests, decorationImageIDs, decorationEmojis)
+	`, email, req.Bio, req.Emoji, interests, decorationImageIDs, decorationEmojis,
+		req.Pronouns, req.Hometown, req.AccentColor, socials, prompts)
 	if err != nil {
 		utils.LogMessage(utils.LevelError, "Failed to save profile")
 		utils.LogLineKeyValue(utils.LevelError, "Error", err)

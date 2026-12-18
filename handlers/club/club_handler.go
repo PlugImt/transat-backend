@@ -161,16 +161,18 @@ func (h *ClubHandler) GetClubByID(c *fiber.Ctx) error {
 			n.last_name,
 			n.profile_picture,
 			n.graduation_year,
-			n.public_id::text
+			n.public_id::text,
+			t.title
 		FROM newf_roles nr
 		JOIN roles r ON nr.id_roles = r.id_roles
 		JOIN newf n ON nr.email = n.email
+		LEFT JOIN club_titles t ON t.email = n.email AND t.id_clubs = $2
 		WHERE r.name = $1
 	`
 
 	var responsibles []map[string]interface{}
 
-	respoRows, err := h.db.Query(respoQuery, roleName)
+	respoRows, err := h.db.Query(respoQuery, roleName, clubID)
 	if err != nil {
 		if err != sql.ErrNoRows {
 			utils.LogMessage(utils.LevelError, "Failed to fetch responsibles")
@@ -191,6 +193,7 @@ func (h *ClubHandler) GetClubByID(c *fiber.Ctx) error {
 			var respoEmail, respoFirstName, respoLastName, respoPublicID string
 			var respoProfilePicture sql.NullString
 			var respoGraduationYear sql.NullInt64
+			var respoTitle sql.NullString
 
 			if err := respoRows.Scan(
 				&respoEmail,
@@ -199,6 +202,7 @@ func (h *ClubHandler) GetClubByID(c *fiber.Ctx) error {
 				&respoProfilePicture,
 				&respoGraduationYear,
 				&respoPublicID,
+				&respoTitle,
 			); err != nil {
 				utils.LogMessage(utils.LevelError, "Failed to scan responsible")
 				utils.LogLineKeyValue(utils.LevelError, "Error", err)
@@ -212,6 +216,7 @@ func (h *ClubHandler) GetClubByID(c *fiber.Ctx) error {
 				"last_name":       respoLastName,
 				"profile_picture": respoProfilePicture.String,
 				"graduation_year": respoGraduationYear.Int64,
+				"title":           nullableString(respoTitle),
 			})
 		}
 	}
@@ -343,6 +348,7 @@ func (h *ClubHandler) GetClubMembers(c *fiber.Ctx) error {
     	COALESCE(n.profile_picture, ''),
     	n.graduation_year,
     	n.public_id::text,
+    	t.title,
     	EXISTS (
     	    SELECT 1
     	    FROM newf_roles nr
@@ -351,8 +357,9 @@ func (h *ClubHandler) GetClubMembers(c *fiber.Ctx) error {
     	) AS is_respo
 		FROM clubs_members cm
 		JOIN newf n ON cm.email = n.email
+		LEFT JOIN club_titles t ON t.email = cm.email AND t.id_clubs = cm.id_clubs
 		WHERE cm.id_clubs = $2
-		ORDER BY is_respo DESC, n.first_name, n.last_name;
+		ORDER BY is_respo DESC, (t.title IS NULL), n.first_name, n.last_name;
 	`
 
 	roleName := fmt.Sprintf("%s_respo", strings.ToLower(strings.ReplaceAll(clubName, " ", "")))
@@ -382,8 +389,9 @@ func (h *ClubHandler) GetClubMembers(c *fiber.Ctx) error {
 		var profilePicture sql.NullString
 		var graduationYear sql.NullInt64
 		var isRespo bool
+		var title sql.NullString
 
-		err := rows.Scan(&email, &firstName, &lastName, &profilePicture, &graduationYear, &publicID, &isRespo)
+		err := rows.Scan(&email, &firstName, &lastName, &profilePicture, &graduationYear, &publicID, &title, &isRespo)
 		if err != nil {
 			utils.LogMessage(utils.LevelError, "Failed to scan member")
 			continue
@@ -397,6 +405,7 @@ func (h *ClubHandler) GetClubMembers(c *fiber.Ctx) error {
 			"profile_picture": profilePicture.String,
 			"graduation_year": graduationYear.Int64,
 			"is_respo":        isRespo,
+			"title":           nullableString(title),
 		}
 
 		members = append(members, member)

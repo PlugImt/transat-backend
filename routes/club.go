@@ -23,6 +23,7 @@ func SetupClubRoutes(router fiber.Router, db *sql.DB, clubHandler *club.ClubHand
 	clubGroup.Patch("/:id", clubHandler.UpdateClub)
 	clubGroup.Post("/:id/respo", clubHandler.AddClubRespo)
 	clubGroup.Delete("/:id/respo", clubHandler.RemoveClubRespo)
+	clubGroup.Put("/:id/titles/:public_id", clubHandler.SetMemberTitle)
 
 	clubGroup.Post("/:id/join", clubHandler.JoinClub)
 	clubGroup.Post("/:id/leave", clubHandler.LeaveClub)
