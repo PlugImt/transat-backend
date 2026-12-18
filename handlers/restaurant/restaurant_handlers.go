@@ -44,7 +44,17 @@ func (h *RestaurantHandler) GetRestaurantMenu(c *fiber.Ctx) error {
 		language = "fr"
 	}
 
-	menuResponse, err := h.MenuRepository.GetTodaysMenuCategorized(c.Locals("email").(string))
+	// ?date=YYYY-MM-DD: a past day of the last week, so people can still rate what they ate (default: today).
+	day := utils.FormatParis(utils.Now(), "2006-01-02")
+	if raw := c.Query("date"); raw != "" {
+		parsed, err := ParseMenuDate(raw, utils.Now())
+		if err != nil {
+			utils.LogFooter()
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": err.Error()})
+		}
+		day = parsed
+	}
+	menuResponse, err := h.MenuRepository.GetMenuCategorized(c.Locals("email").(string), day)
 	if err != nil {
 		utils.LogMessage(utils.LevelError, fmt.Sprintf("Failed to get today's menu: %v", err))
 		utils.LogFooter()
@@ -219,4 +229,20 @@ func (h *RestaurantHandler) GetRestaurantTestMenu(c *fiber.Ctx) error {
 // CheckAndUpdateMenuCron is the cron endpoint
 func (h *RestaurantHandler) CheckAndUpdateMenuCron() (bool, error) {
 	return h.Scheduler.CheckAndUpdateMenuCron()
+}
+
+// MenuHistoryDays is how far back a menu can be asked for (to rate a dish eaten a few days ago).
+const MenuHistoryDays = 7
+
+// ParseMenuDate checks a requested menu day: YYYY-MM-DD, not in the future, at most MenuHistoryDays back.
+func ParseMenuDate(raw string, now time.Time) (string, error) {
+	day, err := time.ParseInLocation("2006-01-02", raw, utils.ParisLocation)
+	if err != nil {
+		return "", fmt.Errorf("date must be YYYY-MM-DD")
+	}
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, utils.ParisLocation)
+	if day.After(today) || day.Before(today.AddDate(0, 0, -MenuHistoryDays)) {
+		return "", fmt.Errorf("date must be within the last %d days", MenuHistoryDays)
+	}
+	return day.Format("2006-01-02"), nil
 }

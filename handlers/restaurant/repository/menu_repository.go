@@ -669,7 +669,11 @@ func (r *MenuRepository) GetTodaysMenuWithRatings() (*models.MenuResponse, error
 
 // GetTodaysMenuCategorized retrieves today's menu categorized by menu type
 func (r *MenuRepository) GetTodaysMenuCategorized(email string) (*models.CategorizedMenuResponse, error) {
-	today := utils.FormatParis(utils.Now(), "2006-01-02")
+	return r.GetMenuCategorized(email, utils.FormatParis(utils.Now(), "2006-01-02"))
+}
+
+// GetMenuCategorized retrieves the menu served on a day (YYYY-MM-DD, Paris), categorized by menu type.
+func (r *MenuRepository) GetMenuCategorized(email string, today string) (*models.CategorizedMenuResponse, error) {
 
 	var menuCount int
 	countQuery := `SELECT COUNT(*) FROM restaurant_meals WHERE date_served = $1`
