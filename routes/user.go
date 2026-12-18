@@ -25,6 +25,10 @@ func SetupUserRoutes(router fiber.Router, db *sql.DB, notifService *services.Not
 	userGroup.Patch("/me", userHandler.UpdateNewf)  // PATCH /api/user/me
 	userGroup.Delete("/me", userHandler.DeleteNewf) // DELETE /api/user/me (Use with caution!)
 
+	// Timetable: the ICS feed address saved on the account, so it follows the user across phones and sign-ins.
+	userGroup.Get("/me/calendar", userHandler.GetCalendar) // GET /api/newf/me/calendar
+	userGroup.Put("/me/calendar", userHandler.SetCalendar) // PUT /api/newf/me/calendar {"url": "https://..." | null}
+
 	// Notification preferences: one idempotent read and write per category.
 	userGroup.Get("/notifications/preferences", userHandler.GetNotificationPreferences) // GET /api/newf/notifications/preferences
 	userGroup.Put("/notifications/preferences", userHandler.SetNotificationPreference)  // PUT /api/newf/notifications/preferences {"service","enabled"}
