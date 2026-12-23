@@ -167,3 +167,11 @@ date = "Deletion date:"
 keep = "To keep your account, just open the Transat app and sign in before that date."
 leave = "If you do nothing, your account and personal data will be permanently deleted."
 footer = "You receive this message because a Transat account uses this address."
+
+[olimtpe_notification]
+urgent_title = "OL'IMT'PE: urgent"
+urgent_message = "Somebody needs help now. Open Transat."
+report_title = "OL'IMT'PE"
+report_message = "New report to read"
+message_title = "OL'IMT'PE"
+message_message = "New message in a report"

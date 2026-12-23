@@ -155,3 +155,11 @@ date = "Fecha de eliminación:"
 keep = "Para conservar tu cuenta, basta con abrir la app Transat e iniciar sesión antes de esa fecha."
 leave = "Si no haces nada, tu cuenta y tus datos personales se eliminarán definitivamente."
 footer = "Recibes este mensaje porque una cuenta de Transat usa esta dirección."
+
+[olimtpe_notification]
+urgent_title = "OL'IMT'PE: urgente"
+urgent_message = "Alguien necesita ayuda ahora. Abre Transat."
+report_title = "OL'IMT'PE"
+report_message = "Nueva denuncia por leer"
+message_title = "OL'IMT'PE"
+message_message = "Nuevo mensaje en una denuncia"

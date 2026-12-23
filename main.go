@@ -18,6 +18,7 @@ import (
 	"github.com/plugimt/transat-backend/handlers"
 	"github.com/plugimt/transat-backend/handlers/club"
 	devicesHandler "github.com/plugimt/transat-backend/handlers/devices"
+	olimtpeHandler "github.com/plugimt/transat-backend/handlers/olimtpe"
 	photoboothHandler "github.com/plugimt/transat-backend/handlers/photobooth"
 	reportHandler "github.com/plugimt/transat-backend/handlers/photoreport"
 	restaurantHandler "github.com/plugimt/transat-backend/handlers/restaurant"
@@ -75,7 +76,7 @@ func main() {
 		IdleTimeout:  120 * time.Second,
 	})
 
-	app.Use(utils.SentryHandler)
+	app.Use(middlewares.SkipPrivate(utils.SentryHandler))
 
 	notificationService := services.NewNotificationService(db)
 	deviceConfig := devicesService.ConfigFromEnv()
@@ -248,7 +249,7 @@ func main() {
 
 	// 2. CORS configuration - restrict to allowed origins in production
 	corsConfig := cors.Config{
-		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, X-Requested-With",
+		AllowHeaders:     "Origin, Content-Type, Accept, Authorization, X-Requested-With, X-Report-Key",
 		AllowMethods:     "GET, POST, PUT, PATCH, DELETE, OPTIONS",
 		AllowOrigins:     "http://localhost:3001", // pour le pannel admin en dev
 		AllowCredentials: true,
@@ -266,22 +267,24 @@ func main() {
 	app.Use(middlewares.GeneralRateLimiter)
 
 	// 4. Add input validation middleware
-	app.Use(middlewares.ValidationMiddleware())
+	app.Use(middlewares.SkipPrivate(middlewares.ValidationMiddleware()))
 
 	// 5. Add SQL injection protection
-	app.Use(middlewares.SQLInjectionProtectionMiddleware())
+	app.Use(middlewares.SkipPrivate(middlewares.SQLInjectionProtectionMiddleware()))
 
 	// 6. Add XSS protection
-	app.Use(middlewares.XSSProtectionMiddleware())
+	app.Use(middlewares.SkipPrivate(middlewares.XSSProtectionMiddleware()))
 
 	// 7. Logger middleware
 	app.Use(logger.New(logger.Config{
 		TimeFormat: "2006-01-02 15:04:05",
-		Next:       func(c *fiber.Ctx) bool { return c.Path() == middlewares.HealthPath },
+		Next: func(c *fiber.Ctx) bool {
+			return c.Path() == middlewares.HealthPath || middlewares.IsPrivatePath(c.Path())
+		},
 	}))
 
 	// 8. Add statistics middleware to capture all requests
-	app.Use(middlewares.StatisticsMiddleware(statisticsService))
+	app.Use(middlewares.SkipPrivate(middlewares.StatisticsMiddleware(statisticsService)))
 
 	// Status Route
 	app.Get("/status", func(c *fiber.Ctx) error {
@@ -322,6 +325,22 @@ func main() {
 	routes.SetupFacesRoutes(app, db, faceService)
 	routes.SetupPhotoboothRoutes(app, db, photobooth)
 	routes.SetupProfileRoutes(app, db, r2Service)
+	olimtpe := olimtpeHandler.NewHandler(db, notificationService)
+	routes.SetupOlimtpeRoutes(app, db, olimtpe)
+	if _, err := c.AddFunc("@every 1m", func() {
+		if err := olimtpe.Remind(context.Background()); err != nil {
+			log.Printf("OL'IMT'PE reminders failed: %v", err)
+		}
+	}); err != nil {
+		log.Printf("OL'IMT'PE reminders scheduling failed: %v", err)
+	}
+	if _, err := c.AddFunc("@daily", func() {
+		if _, err := olimtpe.Purge(context.Background()); err != nil {
+			log.Printf("OL'IMT'PE purge failed: %v", err)
+		}
+	}); err != nil {
+		log.Printf("OL'IMT'PE purge scheduling failed: %v", err)
+	}
 	adminGroup := routes.SetupAdminRoutes(app, db, notificationService, accountService)
 	routes.SetupAdminReservationRoutes(adminGroup, db, reservationDiscordService, reservationService)
 

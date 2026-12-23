@@ -167,3 +167,11 @@ date = "Date de suppression :"
 keep = "Pour garder votre compte, il suffit d'ouvrir l'application Transat et de vous connecter avant cette date."
 leave = "Si vous ne faites rien, votre compte et vos données personnelles seront supprimés définitivement."
 footer = "Vous recevez ce message car un compte Transat est associé à cette adresse."
+
+[olimtpe_notification]
+urgent_title = "OL'IMT'PE : urgent"
+urgent_message = "Quelqu'un a besoin d'aide maintenant. Ouvre Transat."
+report_title = "OL'IMT'PE"
+report_message = "Nouveau signalement à lire"
+message_title = "OL'IMT'PE"
+message_message = "Nouveau message dans un signalement"
