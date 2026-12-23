@@ -189,3 +189,7 @@ title = "{{.Club}} : ton avis ?"
 new = "Nouveau pronostic : {{.Question}}"
 won = "{{.Question}} : bien joué, {{.Points}} points !"
 lost = "{{.Question}} : le résultat est tombé"
+
+[favorite_dish_notification]
+title = "Ton plat préféré"
+message = "Au menu aujourd'hui : {{.Dish}} 😋"

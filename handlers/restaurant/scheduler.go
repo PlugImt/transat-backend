@@ -48,6 +48,8 @@ func (s *Scheduler) CheckAndUpdateMenuCron() (bool, error) {
 
 	// Note: Notifications are automatically handled within SyncTodaysMenu if conditions are met
 
+	s.tellFavorites()
+
 	utils.LogMessage(utils.LevelInfo, "Menu synchronization completed successfully")
 	utils.LogFooter()
 	return true, nil

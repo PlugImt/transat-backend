@@ -18,6 +18,8 @@ const (
 	NotificationPolls NotificationCategory = "POLLS"
 	// NotificationPredictions: a new prediction of one's clubs, and the results of those one took part in.
 	NotificationPredictions NotificationCategory = "PREDICTIONS"
+	// NotificationFavoriteDish: a dish one likes is on today's menu.
+	NotificationFavoriteDish NotificationCategory = "FAVORITE_DISH"
 )
 
 // NotificationCategories lists every category, in display order.
@@ -31,6 +33,7 @@ var NotificationCategories = []NotificationCategory{
 	NotificationEventPhotos,
 	NotificationPolls,
 	NotificationPredictions,
+	NotificationFavoriteDish,
 }
 
 // OptInNotificationCategories are off until the user switches them on. They are never granted by a migration

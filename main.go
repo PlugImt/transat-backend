@@ -17,6 +17,7 @@ import (
 	_ "github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/plugimt/transat-backend/handlers"
 	"github.com/plugimt/transat-backend/handlers/club"
+	"github.com/plugimt/transat-backend/handlers/crowd"
 	devicesHandler "github.com/plugimt/transat-backend/handlers/devices"
 	olimtpeHandler "github.com/plugimt/transat-backend/handlers/olimtpe"
 	photoboothHandler "github.com/plugimt/transat-backend/handlers/photobooth"
@@ -317,6 +318,22 @@ func main() {
 	routes.SetupDeviceRoutes(app, devicesHandler.NewHandler(devicesService.NewService(db, deviceConfig)))
 	routes.SetupTraqRoutes(app, db)
 	routes.SetupFileRoutes(app, db, r2Service)
+	ruCrowd := crowd.NewHandler(db)
+	routes.SetupCrowdRoutes(app, ruCrowd)
+	if _, err := c.AddFunc("@every 1m", func() {
+		if err := ruCrowd.Sample(context.Background()); err != nil {
+			log.Printf("Restaurant crowd: %v", err)
+		}
+	}); err != nil {
+		log.Printf("Restaurant crowd scheduling failed: %v", err)
+	}
+	if _, err := c.AddFunc("@every 1h", func() {
+		if err := ruCrowd.Purge(context.Background()); err != nil {
+			log.Printf("Restaurant crowd purge: %v", err)
+		}
+	}); err != nil {
+		log.Printf("Restaurant crowd purge scheduling failed: %v", err)
+	}
 	routes.SetupRestaurantRoutes(app, restHandler)
 	routes.SetupClubRoutes(app, db, clubsHandler)
 	routes.SetupPlanningRoutes(app, db)

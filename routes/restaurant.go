@@ -17,7 +17,11 @@ func SetupRestaurantRoutes(router fiber.Router, h *restaurantHandler.RestaurantH
 
 	restaurant.Get("/test", h.GetRestaurantTestMenu)
 
+	restaurant.Get("/favorites", h.GetFavorites)
+
 	restaurant.Get("/:id", h.GetDishDetails)
+	restaurant.Put("/:id/favorite", h.SetFavorite)
+	restaurant.Delete("/:id/favorite", h.SetFavorite)
 
 	restaurant.Post("/:id", h.PostDishReview)
 }
