@@ -95,9 +95,14 @@ func ManagesEvent(ctx context.Context, db Queryer, email string, event int) (boo
 	return ok, err
 }
 
-// plain compares names without case nor accents.
-func plain(column string) string {
+// Plain compares names without case nor accents.
+func Plain(column string) string {
 	return fmt.Sprintf(`translate(lower(%s), 'àâäáãéèêëîïíôöóõùûüúçñ-', 'aaaaaeeeeiiioooouuuucn ')`, column)
+}
+
+// Pattern finds a text anywhere with LIKE.
+func Pattern(search string) string {
+	return "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search) + "%"
 }
 
 // People finds students by name.
@@ -107,10 +112,10 @@ func People(ctx context.Context, db *sql.DB, search string) ([]Person, error) {
 	if utf8.RuneCountInString(search) < 2 || TooLong(search, 60) {
 		return out, nil
 	}
-	pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(search) + "%"
+	pattern := Pattern(search)
 	rows, err := db.QueryContext(ctx, `
 		SELECT `+PersonColumns+` FROM newf n
-		WHERE (`+plain(`n.first_name || ' ' || n.last_name`)+` LIKE `+plain(`$1`)+` OR `+plain(`n.last_name || ' ' || n.first_name`)+` LIKE `+plain(`$1`)+`)
+		WHERE (`+Plain(`n.first_name || ' ' || n.last_name`)+` LIKE `+Plain(`$1`)+` OR `+Plain(`n.last_name || ' ' || n.first_name`)+` LIKE `+Plain(`$1`)+`)
 		  AND EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles WHERE nr.email = n.email AND r.name IN ('NEWF', 'ADMIN'))
 		ORDER BY n.first_name, n.last_name LIMIT 20`, pattern)
 	if err != nil {

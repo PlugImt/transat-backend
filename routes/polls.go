@@ -7,6 +7,7 @@ import (
 	"github.com/plugimt/transat-backend/handlers/campus"
 	"github.com/plugimt/transat-backend/handlers/polls"
 	"github.com/plugimt/transat-backend/handlers/predictions"
+	"github.com/plugimt/transat-backend/handlers/search"
 	"github.com/plugimt/transat-backend/middlewares"
 	"github.com/plugimt/transat-backend/utils"
 )
@@ -21,6 +22,8 @@ func SetupPollRoutes(router fiber.Router, db *sql.DB, announcer campus.Announcer
 	g.Delete("/:id", poll.Delete)
 	g.Put("/:id/vote", poll.Vote)
 	g.Post("/:id/close", poll.Close)
+
+	router.Get("/search", middlewares.JWTMiddleware, middlewares.NewfAuthMiddleware(db), search.NewHandler(db).Get)
 
 	guess := predictions.NewHandler(db, announcer)
 	p := router.Group("/predictions", middlewares.JWTMiddleware, middlewares.NewfAuthMiddleware(db), utils.EnhanceSentryEventWithEmail)

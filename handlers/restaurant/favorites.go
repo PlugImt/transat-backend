@@ -124,3 +124,6 @@ func (s *Scheduler) tellFavorites() {
 		utils.LogLineKeyValue(utils.LevelError, "Favourite dishes", err)
 	}
 }
+
+// DishName writes the name of a dish as the app shows it.
+func DishName(name string) string { return internal.CapitalizeItemName(name) }
