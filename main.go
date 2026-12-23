@@ -22,6 +22,7 @@ import (
 	photoboothHandler "github.com/plugimt/transat-backend/handlers/photobooth"
 	reportHandler "github.com/plugimt/transat-backend/handlers/photoreport"
 	restaurantHandler "github.com/plugimt/transat-backend/handlers/restaurant"
+	ticketsHandler "github.com/plugimt/transat-backend/handlers/tickets"
 	userHandlers "github.com/plugimt/transat-backend/handlers/user"
 	"github.com/plugimt/transat-backend/i18n"
 	"github.com/plugimt/transat-backend/internal/config"
@@ -32,6 +33,7 @@ import (
 	"github.com/plugimt/transat-backend/services"
 	"github.com/plugimt/transat-backend/services/accounts"
 	devicesService "github.com/plugimt/transat-backend/services/devices"
+	"github.com/plugimt/transat-backend/services/eventalbums"
 	facesService "github.com/plugimt/transat-backend/services/faces"
 	photoboothService "github.com/plugimt/transat-backend/services/photobooth"
 	"github.com/plugimt/transat-backend/services/photoreport"
@@ -155,8 +157,13 @@ func main() {
 	} else if photosSync == nil {
 		log.Println("Info: ℹ️ Photos sync disabled: GOOGLE_DRIVE_CREDENTIALS_JSON and PHOTOS_DRIVE_ID are not set")
 	} else {
-		photosSync.EnableAlbumNotifications(func(_ context.Context, n photosService.AlbumNotice) (photosService.Delivery, error) {
+		photosSync.EnableAlbumNotifications(func(ctx context.Context, n photosService.AlbumNotice) (photosService.Delivery, error) {
 			d, err := notificationService.NotifyNewPhotoAlbum(n.AlbumID, n.Title, n.EventDate)
+			if err == nil {
+				if err := eventalbums.Published(ctx, db, notificationService, int(n.AlbumID)); err != nil {
+					log.Printf("Photos: people interested in the event of album %d were not told: %v", n.AlbumID, err)
+				}
+			}
 			return photosService.Delivery{Users: d.Users, Devices: d.Devices}, err
 		})
 		photosSync.Schedule(c)
@@ -317,7 +324,7 @@ func main() {
 	routes.SetupWashingMachineRoutes(app)
 	routes.SetupWeatherRoutes(app, weatherHandler)
 	routes.SetupBusDepartureRoutes(app, gtfsService)
-	routes.SetupEventRoutes(app, db, eventHandler)
+	routes.SetupEventRoutes(app, db, eventHandler, ticketsHandler.NewHandler(db, notificationService))
 	routes.SetupReservationRoutes(app, db, reservationDiscordService, reservationService)
 	routes.SetupBassineRoutes(app, db)
 	routes.SetupAccessRoutes(app, db)

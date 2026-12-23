@@ -175,3 +175,9 @@ report_title = "OL'IMT'PE"
 report_message = "New report to read"
 message_title = "OL'IMT'PE"
 message_message = "New message in a report"
+
+[ticket_notification]
+promoted = "A place is free: you have a ticket!"
+
+[event_photos_notification]
+message = "The photos are out!"

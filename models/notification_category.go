@@ -12,6 +12,8 @@ const (
 	NotificationEventReminders NotificationCategory = "EVENT_REMINDERS"
 	NotificationReservations   NotificationCategory = "RESERVATIONS"
 	NotificationPhotos         NotificationCategory = "PHOTOS"
+	// NotificationEventPhotos tells people interested in an event that its photos are out.
+	NotificationEventPhotos NotificationCategory = "EVENT_PHOTOS"
 )
 
 // NotificationCategories lists every category, in display order.
@@ -22,6 +24,7 @@ var NotificationCategories = []NotificationCategory{
 	NotificationEventReminders,
 	NotificationReservations,
 	NotificationPhotos,
+	NotificationEventPhotos,
 }
 
 // OptInNotificationCategories are off until the user switches them on. They are never granted by a migration

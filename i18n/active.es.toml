@@ -163,3 +163,9 @@ report_title = "OL'IMT'PE"
 report_message = "Nueva denuncia por leer"
 message_title = "OL'IMT'PE"
 message_message = "Nuevo mensaje en una denuncia"
+
+[ticket_notification]
+promoted = "Se ha liberado una plaza: ¡tienes tu entrada!"
+
+[event_photos_notification]
+message = "¡Ya están las fotos!"
