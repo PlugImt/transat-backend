@@ -52,7 +52,7 @@ type Client struct {
 }
 
 func New() *Client {
-	return &Client{HTTP: &http.Client{Timeout: 6 * time.Second}, Base: "https://data.geopf.fr", seen: map[string]entry{}}
+	return &Client{HTTP: &http.Client{}, Base: "https://data.geopf.fr", seen: map[string]entry{}}
 }
 
 func (c *Client) cached(key string) (any, bool) {
@@ -71,7 +71,21 @@ func (c *Client) store(key string, v any) {
 	c.seen[key] = entry{v, time.Now()}
 }
 
-func (c *Client) get(ctx context.Context, path string, q url.Values, out any) error {
+// The service sometimes hangs on one request and answers the next at once: a short wait, then two more tries.
+var patience = []time.Duration{1500 * time.Millisecond, 2500 * time.Millisecond, 5 * time.Second}
+
+func (c *Client) get(ctx context.Context, path string, q url.Values, out any) (err error) {
+	for _, wait := range patience {
+		if err = c.try(ctx, wait, path, q, out); err == nil || ctx.Err() != nil {
+			return err
+		}
+	}
+	return err
+}
+
+func (c *Client) try(ctx context.Context, wait time.Duration, path string, q url.Values, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, wait)
+	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.Base+path+"?"+q.Encode(), nil)
 	if err != nil {
 		return err

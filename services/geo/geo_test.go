@@ -58,7 +58,25 @@ func TestServiceDown(t *testing.T) {
 			t.Errorf("search: %v %v", p, err)
 		}
 	}
-	if asked != 2 {
+	// Three tries for the route, which stays down, and one search, then kept.
+	if asked != 4 {
 		t.Errorf("asked %d times: the answers are not kept", asked)
+	}
+}
+
+func TestStuckRequestIsTriedAgain(t *testing.T) {
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if asked++; asked == 1 {
+			<-r.Context().Done()
+			return
+		}
+		_, _ = w.Write([]byte(`{"results":[{"x":-1.54,"y":47.21,"city":"Nantes","fulltext":"Gare, 44000 Nantes"}]}`))
+	}))
+	defer srv.Close()
+	c := New()
+	c.Base = srv.URL
+	if p, err := c.Search(context.Background(), "gare nantes"); err != nil || len(p) != 1 {
+		t.Errorf("search: %v %v", p, err)
 	}
 }
