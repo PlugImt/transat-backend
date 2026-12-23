@@ -352,6 +352,7 @@ func main() {
 	routes.SetupPhotoboothRoutes(app, db, photobooth)
 	routes.SetupProfileRoutes(app, db, r2Service)
 	routes.SetupPollRoutes(app, db, notificationService)
+	routes.SetupWrappedRoutes(app, db)
 	carpooling := carpool.NewHandler(db, notificationService, geo.New())
 	routes.SetupCarpoolRoutes(app, db, carpooling)
 	if _, err := c.AddFunc("@daily", func() {

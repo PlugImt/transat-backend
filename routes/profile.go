@@ -19,5 +19,8 @@ func SetupProfileRoutes(router fiber.Router, db *sql.DB, r2Service *services.R2S
 	// "/me" must be declared before "/:id".
 	group.Get("/me", handler.GetMyProfile)
 	group.Patch("/me/profile", handler.UpdateMyProfile)
+	group.Get("/me/badges", handler.GetBadges)
+	group.Post("/me/badges/seen", handler.SeenBadges)
+	group.Put("/me/badges/featured", handler.FeatureBadges)
 	group.Get("/:id", handler.GetProfile)
 }

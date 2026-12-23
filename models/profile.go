@@ -87,19 +87,27 @@ type ProfileStats struct {
 	Bassine *ProfileBassine `json:"bassine"`
 }
 
+// ProfileBadge is a badge shown on a profile, at level 1 to 3.
+type ProfileBadge struct {
+	ID    string `json:"id"`
+	Level int    `json:"level"`
+}
+
 // PublicProfile is everything another student may see about a user. It never contains an email,
 // phone number, language, roles or any authentication data.
 type PublicProfile struct {
-	ID               string                   `json:"id"`
-	FirstName        string                   `json:"first_name"`
-	LastName         string                   `json:"last_name"`
-	ProfilePicture   *string                  `json:"profile_picture"`
-	FormationName    *string                  `json:"formation_name"`
-	GraduationYear   *int                     `json:"graduation_year"`
-	Campus           *string                  `json:"campus"`
-	JoinedAt         string                   `json:"joined_at"`
-	MemberNumber     int                      `json:"member_number"`
-	Badges           []string                 `json:"badges"`
+	ID             string   `json:"id"`
+	FirstName      string   `json:"first_name"`
+	LastName       string   `json:"last_name"`
+	ProfilePicture *string  `json:"profile_picture"`
+	FormationName  *string  `json:"formation_name"`
+	GraduationYear *int     `json:"graduation_year"`
+	Campus         *string  `json:"campus"`
+	JoinedAt       string   `json:"joined_at"`
+	MemberNumber   int      `json:"member_number"`
+	Badges         []string `json:"badges"`
+	// Showcase holds the badges put forward, with their level. Badges stays for older apps.
+	Showcase         []ProfileBadge           `json:"showcase"`
 	Bio              string                   `json:"bio"`
 	Emoji            string                   `json:"emoji"`
 	Interests        []string                 `json:"interests"`

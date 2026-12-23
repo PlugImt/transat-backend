@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -10,6 +11,7 @@ import (
 	"github.com/lib/pq"
 	"github.com/plugimt/transat-backend/models"
 	"github.com/plugimt/transat-backend/services"
+	"github.com/plugimt/transat-backend/services/badges"
 	"github.com/plugimt/transat-backend/utils"
 )
 
@@ -117,6 +119,9 @@ func (h *ProfileHandler) load(filter string, arg string, viewerEmail string) (*m
 		return nil, err
 	}
 	profile.Badges = badgesFor(memberNumber, profile)
+	if profile.Showcase, err = h.showcase(email); err != nil {
+		return nil, err
+	}
 	return &profile, nil
 }
 
@@ -211,21 +216,35 @@ func (h *ProfileHandler) loadActivity(profile *models.PublicProfile, email strin
 	return nil
 }
 
+// showcase brings somebody's badges up to date, so that they show even if they never opened their own page.
+func (h *ProfileHandler) showcase(email string) ([]models.ProfileBadge, error) {
+	ctx := context.Background()
+	if _, err := badges.Update(ctx, h.DB, email); err != nil {
+		return nil, err
+	}
+	shown, err := badges.Featured(ctx, h.DB, email)
+	out := make([]models.ProfileBadge, len(shown))
+	for i, b := range shown {
+		out[i] = models.ProfileBadge(b)
+	}
+	return out, err
+}
+
 func badgesFor(memberNumber int, profile models.PublicProfile) []string {
-	badges := []string{}
+	list := []string{}
 	if memberNumber <= models.PioneerMemberLimit {
-		badges = append(badges, models.BadgePioneer)
+		list = append(list, models.BadgePioneer)
 	}
 	for _, club := range profile.Clubs {
 		if club.IsRespo {
-			badges = append(badges, models.BadgeClubLeader)
+			list = append(list, models.BadgeClubLeader)
 			break
 		}
 	}
 	if profile.Stats.Reviews >= models.CriticReviews {
-		badges = append(badges, models.BadgeCritic)
+		list = append(list, models.BadgeCritic)
 	}
-	return badges
+	return list
 }
 
 func nullable(s sql.NullString) *string {
