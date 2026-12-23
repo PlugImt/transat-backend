@@ -181,3 +181,11 @@ promoted = "Une place s'est libérée : tu as ton billet !"
 
 [event_photos_notification]
 message = "Les photos sont disponibles !"
+
+[poll_notification]
+title = "{{.Club}} : ton avis ?"
+
+[prediction_notification]
+new = "Nouveau pronostic : {{.Question}}"
+won = "{{.Question}} : bien joué, {{.Points}} points !"
+lost = "{{.Question}} : le résultat est tombé"

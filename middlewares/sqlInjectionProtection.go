@@ -8,6 +8,8 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
+var freeTextPaths = []string{"/polls", "/predictions", "/carpool"}
+
 // SQLInjectionProtectionMiddleware sanitizes request inputs to prevent SQL injection
 func SQLInjectionProtectionMiddleware() fiber.Handler {
 	return func(c *fiber.Ctx) error {
@@ -28,6 +30,14 @@ func SQLInjectionProtectionMiddleware() fiber.Handler {
 		// Photobooth requests are signed byte for byte and every field is checked against a strict format.
 		if strings.HasPrefix(path, "/photobooth/") {
 			return c.Next()
+		}
+
+		// Free text written by people, where ";" and "--" are ordinary punctuation. These handlers only use
+		// parameterized queries.
+		for _, prefix := range freeTextPaths {
+			if strings.HasPrefix(path, prefix) {
+				return c.Next()
+			}
 		}
 
 		// If body is empty, skip validation

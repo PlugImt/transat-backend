@@ -332,6 +332,7 @@ func main() {
 	routes.SetupFacesRoutes(app, db, faceService)
 	routes.SetupPhotoboothRoutes(app, db, photobooth)
 	routes.SetupProfileRoutes(app, db, r2Service)
+	routes.SetupPollRoutes(app, db, notificationService)
 	olimtpe := olimtpeHandler.NewHandler(db, notificationService)
 	routes.SetupOlimtpeRoutes(app, db, olimtpe)
 	if _, err := c.AddFunc("@every 1m", func() {

@@ -126,3 +126,62 @@ func People(ctx context.Context, db *sql.DB, search string) ([]Person, error) {
 	}
 	return out, rows.Err()
 }
+
+// Club is a club as a label.
+type Club struct {
+	ID      int    `json:"id"`
+	Name    string `json:"name"`
+	Picture string `json:"picture"`
+}
+
+// ManagedClubs are the clubs somebody is respo of; all of them for an administrator.
+func ManagedClubs(ctx context.Context, db *sql.DB, email string) ([]Club, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT c.id_clubs, c.name, c.picture FROM clubs c
+		WHERE EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles
+			WHERE nr.email = $1 AND (r.name = 'ADMIN' OR r.name = `+RespoRole+`)) ORDER BY c.name`, email)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Club{}
+	for rows.Next() {
+		var c Club
+		if err := rows.Scan(&c.ID, &c.Name, &c.Picture); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// Tx runs work in a transaction.
+func Tx(ctx context.Context, db *sql.DB, work func(*sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err := work(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Labels cleans the answers of a poll or a prediction: 2 to max of them, all different.
+func Labels(in []string, max int) ([]string, bool) {
+	seen := map[string]bool{}
+	var out []string
+	for _, l := range in {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue
+		}
+		if TooLong(l, 100) || seen[strings.ToLower(l)] {
+			return nil, false
+		}
+		seen[strings.ToLower(l)] = true
+		out = append(out, l)
+	}
+	return out, len(out) >= 2 && len(out) <= max
+}
