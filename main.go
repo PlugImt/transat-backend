@@ -16,6 +16,7 @@ import (
 	"github.com/joho/godotenv"
 	_ "github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/plugimt/transat-backend/handlers"
+	"github.com/plugimt/transat-backend/handlers/carpool"
 	"github.com/plugimt/transat-backend/handlers/club"
 	"github.com/plugimt/transat-backend/handlers/crowd"
 	devicesHandler "github.com/plugimt/transat-backend/handlers/devices"
@@ -36,6 +37,7 @@ import (
 	devicesService "github.com/plugimt/transat-backend/services/devices"
 	"github.com/plugimt/transat-backend/services/eventalbums"
 	facesService "github.com/plugimt/transat-backend/services/faces"
+	"github.com/plugimt/transat-backend/services/geo"
 	photoboothService "github.com/plugimt/transat-backend/services/photobooth"
 	"github.com/plugimt/transat-backend/services/photoreport"
 	photosService "github.com/plugimt/transat-backend/services/photos"
@@ -350,6 +352,15 @@ func main() {
 	routes.SetupPhotoboothRoutes(app, db, photobooth)
 	routes.SetupProfileRoutes(app, db, r2Service)
 	routes.SetupPollRoutes(app, db, notificationService)
+	carpooling := carpool.NewHandler(db, notificationService, geo.New())
+	routes.SetupCarpoolRoutes(app, db, carpooling)
+	if _, err := c.AddFunc("@daily", func() {
+		if err := carpooling.Purge(context.Background()); err != nil {
+			log.Printf("Carpool purge failed: %v", err)
+		}
+	}); err != nil {
+		log.Printf("Carpool purge scheduling failed: %v", err)
+	}
 	olimtpe := olimtpeHandler.NewHandler(db, notificationService)
 	routes.SetupOlimtpeRoutes(app, db, olimtpe)
 	if _, err := c.AddFunc("@every 1m", func() {

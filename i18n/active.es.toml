@@ -181,3 +181,11 @@ lost = "{{.Question}}: ya hay resultado"
 [favorite_dish_notification]
 title = "Tu plato favorito"
 message = "Hoy en el menú: {{.Dish}} 😋"
+
+[carpool_notification]
+asked = "{{.Name}} pide una plaza"
+accepted = "{{.Name}} te ha aceptado: el viaje está confirmado"
+refused = "{{.Name}} no puede llevarte esta vez"
+cancelled = "{{.Name}} ha cancelado el viaje"
+left = "{{.Name}} ya no viene: queda una plaza libre"
+reported = "Se ha denunciado a alguien"
