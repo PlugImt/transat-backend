@@ -93,6 +93,13 @@ type ProfileBadge struct {
 	Level int    `json:"level"`
 }
 
+// ProfileOlimtpe is somebody's place in the OL'IMT'PE team, and at how many events they were on duty.
+type ProfileOlimtpe struct {
+	IsReferent bool   `json:"is_referent"`
+	Duty       string `json:"duty"`
+	Events     int    `json:"events"`
+}
+
 // PublicProfile is everything another student may see about a user. It never contains an email,
 // phone number, language, roles or any authentication data.
 type PublicProfile struct {
@@ -120,7 +127,9 @@ type PublicProfile struct {
 	DecorationEmojis []string                 `json:"decoration_emojis"`
 	Clubs            []ProfileClub            `json:"clubs"`
 	Stats            ProfileStats             `json:"stats"`
-	IsMe             bool                     `json:"is_me"`
+	// Olimtpe is set for the members of the OL'IMT'PE team.
+	Olimtpe *ProfileOlimtpe `json:"olimtpe"`
+	IsMe    bool            `json:"is_me"`
 }
 
 // ProfileUpdateRequest holds the profile fields a user may edit; nil fields are left unchanged.

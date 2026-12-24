@@ -6,10 +6,9 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"regexp"
-	"strings"
+	"slices"
+	"sync"
 	"time"
-	"unicode"
 
 	"github.com/lib/pq"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
@@ -17,53 +16,10 @@ import (
 	"github.com/plugimt/transat-backend/models"
 	"github.com/plugimt/transat-backend/services"
 	"github.com/plugimt/transat-backend/services/push"
-	"golang.org/x/text/runes"
-	"golang.org/x/text/transform"
-	"golang.org/x/text/unicode/norm"
 )
-
-// sure is the similarity from which a link is made without asking anybody.
-const sure = 0.6
 
 // tooOld: photos published this long after an event are not worth a notification.
 const tooOld = 60 * 24 * time.Hour
-
-var words = regexp.MustCompile(`[a-z0-9]+`)
-
-// Words that say nothing about which event it is.
-var empty = map[string]bool{"de": true, "du": true, "des": true, "la": true, "le": true, "les": true, "l": true, "d": true, "a": true, "au": true,
-	"aux": true, "et": true, "en": true, "un": true, "une": true, "the": true, "of": true, "photo": true, "photos": true, "soiree": true, "imt": true, "nantes": true, "x": true}
-
-func tokens(name string) map[string]bool {
-	t := transform.Chain(norm.NFD, runes.Remove(runes.In(unicode.Mn)), norm.NFC)
-	plain, _, err := transform.String(t, strings.ToLower(name))
-	if err != nil {
-		plain = strings.ToLower(name)
-	}
-	out := map[string]bool{}
-	for _, w := range words.FindAllString(plain, -1) {
-		// Numbers are dates or years: the date is compared apart.
-		if !empty[w] && strings.Trim(w, "0123456789") != "" {
-			out[w] = true
-		}
-	}
-	return out
-}
-
-// Similarity of two names, from 0 to 1: the share of the shorter name's words found in the other.
-func Similarity(a, b string) float64 {
-	x, y := tokens(a), tokens(b)
-	if len(x) == 0 || len(y) == 0 {
-		return 0
-	}
-	common := 0
-	for w := range x {
-		if y[w] {
-			common++
-		}
-	}
-	return float64(common) / float64(min(len(x), len(y)))
-}
 
 // Album is a candidate, or the album of an event.
 type Album struct {
@@ -71,7 +27,8 @@ type Album struct {
 	Title      string  `json:"title"`
 	EventDate  *string `json:"event_date"`
 	PhotoCount int     `json:"photo_count"`
-	score      float64
+	// Match is how sure the link is, in percent; absent when somebody chose the album.
+	Match *int `json:"match,omitempty"`
 }
 
 type State struct {
@@ -83,83 +40,186 @@ type State struct {
 
 const shown = `a.visibility = 'published' AND a.deleted_at IS NULL AND NOT a.hidden AND a.photo_count > 0 AND a.parent_album_id IS NULL`
 
-// candidates are the albums dated within a day of the event (parties end after midnight), best names first.
-func candidates(ctx context.Context, db *sql.DB, event int) ([]Album, error) {
+// albums reads those which may belong to the event, or to any event when it is 0.
+func albums(ctx context.Context, db *sql.DB, event int) ([]Shots, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT a.id_photo_albums, a.title, to_char(a.event_date, 'YYYY-MM-DD'), a.photo_count, e.name
-		FROM events e JOIN photo_albums a ON a.event_date BETWEEN (e.start_date AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date - 1
-			AND (e.end_date AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date + 1
-		WHERE e.id_events = $1 AND `+shown+`
-		ORDER BY abs(a.event_date - (e.start_date AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date), a.id_photo_albums`, event)
+		SELECT a.id_photo_albums, a.title, a.photo_count, a.event_date, a.first_taken_at, a.last_taken_at FROM photo_albums a
+		WHERE `+shown+` AND ($1 = 0 OR EXISTS (SELECT 1 FROM events e WHERE e.id_events = $1
+			AND (a.event_date BETWEEN e.start_date::date - 2 AND COALESCE(e.end_date, e.start_date)::date + 2
+				OR (a.first_taken_at < COALESCE(e.end_date, e.start_date) AT TIME ZONE 'UTC' + interval '1 day' AND a.last_taken_at > e.start_date AT TIME ZONE 'UTC' - interval '1 day'))))
+		ORDER BY a.id_photo_albums`, event)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	out := []Album{}
+	var out []Shots
 	for rows.Next() {
-		var a Album
-		var name string
-		if err := rows.Scan(&a.ID, &a.Title, &a.EventDate, &a.PhotoCount, &name); err != nil {
+		var a Shots
+		var day, first, last sql.NullTime
+		if err := rows.Scan(&a.ID, &a.Title, &a.Count, &day, &first, &last); err != nil {
 			return nil, err
 		}
-		a.score = Similarity(name, a.Title)
+		a.Day, a.First, a.Last = day.Time, first.Time, last.Time
 		out = append(out, a)
-	}
-	// Stable insertion by score keeps the closest dates first among equals.
-	for i := 1; i < len(out); i++ {
-		for j := i; j > 0 && out[j].score > out[j-1].score; j-- {
-			out[j], out[j-1] = out[j-1], out[j]
-		}
 	}
 	return out, rows.Err()
 }
 
-// guess is the album that is surely the event's: a close name, and no other as close.
-func guess(list []Album) *Album {
-	if len(list) == 0 || list[0].score < sure || (len(list) > 1 && list[1].score == list[0].score) {
-		return nil
+func parties(ctx context.Context, db *sql.DB, event int) ([]Party, error) {
+	rows, err := db.QueryContext(ctx, `SELECT id_events, name, start_date, end_date FROM events
+		WHERE ($1 = 0 OR id_events = $1) AND start_date < now() AT TIME ZONE 'UTC' + interval '1 day' ORDER BY id_events`, event)
+	if err != nil {
+		return nil, err
 	}
-	return &list[0]
+	defer rows.Close()
+	var out []Party
+	for rows.Next() {
+		var p Party
+		var end sql.NullTime
+		if err := rows.Scan(&p.ID, &p.Name, &p.Start, &end); err != nil {
+			return nil, err
+		}
+		p.End = end.Time
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// linking keeps two passes from undoing each other.
+var linking sync.Mutex
+
+// LinkAll links every event, old ones too, to the album that is surely its own. What the organizers chose is never
+// touched. Nobody is told: see Published.
+func LinkAll(ctx context.Context, db *sql.DB) error {
+	linking.Lock()
+	defer linking.Unlock()
+	events, err := parties(ctx, db, 0)
+	if err != nil {
+		return err
+	}
+	list, err := albums(ctx, db, 0)
+	if err != nil {
+		return err
+	}
+	rows, err := db.QueryContext(ctx, `SELECT id_events, COALESCE(album_id, 0), source = 'manual' FROM event_albums`)
+	if err != nil {
+		return err
+	}
+	chosen, taken, before := map[int]bool{}, map[int]bool{}, map[int]int{}
+	for rows.Next() {
+		var event, album int
+		var manual bool
+		if err := rows.Scan(&event, &album, &manual); err != nil {
+			rows.Close()
+			return err
+		}
+		if manual {
+			chosen[event], taken[album] = true, true
+		} else {
+			before[event] = album
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	events = slices.DeleteFunc(events, func(p Party) bool { return chosen[p.ID] })
+	list = slices.DeleteFunc(list, func(a Shots) bool { return taken[a.ID] })
+	links := Links(events, list)
+	for event := range before {
+		if _, still := links[event]; !still {
+			if _, err := db.ExecContext(ctx, `DELETE FROM event_albums WHERE id_events = $1 AND source = 'auto'`, event); err != nil {
+				return err
+			}
+		}
+	}
+	for event, l := range links {
+		if _, err := db.ExecContext(ctx, `
+			INSERT INTO event_albums (id_events, album_id, source, match) SELECT id_events, $2, 'auto', $3 FROM events WHERE id_events = $1
+			ON CONFLICT (id_events) DO UPDATE SET album_id = EXCLUDED.album_id, match = EXCLUDED.match, updated_at = now()
+			WHERE event_albums.source = 'auto' AND (event_albums.album_id, event_albums.match) IS DISTINCT FROM (EXCLUDED.album_id, EXCLUDED.match)`, event, l.Album, l.Percent); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Link is an album with the name of its event.
+type Link struct {
+	Event int    `json:"event_id"`
+	Name  string `json:"event_name"`
+	Album int    `json:"album_id"`
+}
+
+// All returns every link, so that the gallery knows which event an album is about.
+func All(ctx context.Context, db *sql.DB) ([]Link, error) {
+	rows, err := db.QueryContext(ctx, `SELECT e.id_events, trim(e.name), l.album_id FROM event_albums l JOIN events e USING (id_events)
+		JOIN photo_albums a ON a.id_photo_albums = l.album_id WHERE `+shown+` ORDER BY e.start_date DESC, e.id_events`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Link{}
+	for rows.Next() {
+		var l Link
+		if err := rows.Scan(&l.Event, &l.Name, &l.Album); err != nil {
+			return nil, err
+		}
+		out = append(out, l)
+	}
+	return out, rows.Err()
 }
 
 // Get returns the album of an event. Suggestions are for its organizers.
 func Get(ctx context.Context, db *sql.DB, event int, suggest bool) (State, error) {
-	st := State{Suggestions: []Album{}}
-	var album sql.NullInt64
+	st := State{Source: "auto", Suggestions: []Album{}}
 	var a Album
+	var id, count, match sql.NullInt64
 	var title, date sql.NullString
-	var count sql.NullInt64
 	err := db.QueryRowContext(ctx, `
-		SELECT l.source, l.album_id, a.title, to_char(a.event_date, 'YYYY-MM-DD'), a.photo_count
+		SELECT l.source, a.id_photo_albums, a.title, to_char(a.event_date, 'YYYY-MM-DD'), a.photo_count, CASE WHEN l.source = 'auto' THEN l.match END
 		FROM event_albums l LEFT JOIN photo_albums a ON a.id_photo_albums = l.album_id AND a.visibility = 'published' AND a.deleted_at IS NULL AND NOT a.hidden
-		WHERE l.id_events = $1`, event).Scan(&st.Source, &album, &title, &date, &count)
-	decided := err == nil
+		WHERE l.id_events = $1`, event).Scan(&st.Source, &id, &title, &date, &count, &match)
 	if err != nil && err != sql.ErrNoRows {
 		return st, err
 	}
-	if album.Valid && title.Valid {
-		a.ID, a.Title, a.PhotoCount = int(album.Int64), title.String, int(count.Int64)
+	if id.Valid {
+		a.ID, a.Title, a.PhotoCount = int(id.Int64), title.String, int(count.Int64)
 		if date.Valid {
 			a.EventDate = &date.String
 		}
+		if match.Valid {
+			percent := int(match.Int64)
+			a.Match = &percent
+		}
 		st.Album = &a
 	}
-	if decided && !suggest {
+	if !suggest {
 		return st, nil
 	}
-	list, err := candidates(ctx, db, event)
+	events, err := parties(ctx, db, event)
+	if err != nil || len(events) == 0 {
+		return st, err
+	}
+	list, err := albums(ctx, db, event)
 	if err != nil {
 		return st, err
 	}
-	if !decided {
-		st.Album, st.Source = guess(list), "auto"
-	}
-	if suggest {
-		for _, c := range list {
-			if len(st.Suggestions) < 8 && (st.Album == nil || st.Album.ID != c.ID) {
-				st.Suggestions = append(st.Suggestions, c)
-			}
+	for _, s := range list {
+		if st.Album != nil && st.Album.ID == s.ID {
+			continue
 		}
+		percent := Percent(events[0], s)
+		c := Album{ID: s.ID, Title: s.Title, PhotoCount: s.Count, Match: &percent}
+		if !s.Day.IsZero() {
+			day := s.Day.Format("2006-01-02")
+			c.EventDate = &day
+		}
+		st.Suggestions = append(st.Suggestions, c)
+	}
+	slices.SortStableFunc(st.Suggestions, func(x, y Album) int { return *y.Match - *x.Match })
+	if len(st.Suggestions) > 8 {
+		st.Suggestions = st.Suggestions[:8]
 	}
 	return st, nil
 }
@@ -168,41 +228,18 @@ type Announcer interface {
 	Announce(ctx context.Context, a services.Announcement) (push.EnqueueResult, error)
 }
 
-// Published is called when an album is ready to be announced: the events it surely belongs to are linked to it and
-// the people interested are told.
+// Published is called when an album is ready to be announced: events are linked again now that it is there, and the
+// people interested in its own are told.
 func Published(ctx context.Context, db *sql.DB, announce Announcer, album int) error {
-	rows, err := db.QueryContext(ctx, `
-		SELECT e.id_events FROM events e JOIN photo_albums a ON a.id_photo_albums = $1
-			AND a.event_date BETWEEN (e.start_date AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date - 1 AND (e.end_date AT TIME ZONE 'UTC' AT TIME ZONE 'Europe/Paris')::date + 1
-		UNION SELECT id_events FROM event_albums WHERE album_id = $1`, album)
-	if err != nil {
+	if err := LinkAll(ctx, db); err != nil {
 		return err
 	}
-	var events []int
-	for rows.Next() {
-		var id int
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		events = append(events, id)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
+	var events pq.Int64Array
+	if err := db.QueryRowContext(ctx, `SELECT COALESCE(array_agg(id_events), '{}') FROM event_albums WHERE album_id = $1`, album).Scan(&events); err != nil {
 		return err
 	}
 	for _, id := range events {
-		st, err := Get(ctx, db, id, false)
-		if err != nil {
-			return err
-		}
-		if st.Album == nil || st.Album.ID != album {
-			continue
-		}
-		if _, err := db.ExecContext(ctx, `INSERT INTO event_albums (id_events, album_id, source) VALUES ($1, $2, 'auto') ON CONFLICT (id_events) DO NOTHING`, id, album); err != nil {
-			return err
-		}
-		if err := tell(ctx, db, announce, id); err != nil {
+		if err := tell(ctx, db, announce, int(id)); err != nil {
 			return err
 		}
 	}
@@ -216,7 +253,7 @@ func Set(ctx context.Context, db *sql.DB, announce Announcer, event, album int) 
 		id = album
 	}
 	if _, err := db.ExecContext(ctx, `INSERT INTO event_albums (id_events, album_id, source) VALUES ($1, $2, 'manual')
-		ON CONFLICT (id_events) DO UPDATE SET album_id = EXCLUDED.album_id, source = 'manual', updated_at = now()`, event, id); err != nil {
+		ON CONFLICT (id_events) DO UPDATE SET album_id = EXCLUDED.album_id, source = 'manual', match = NULL, updated_at = now()`, event, id); err != nil {
 		return err
 	}
 	if album == 0 {

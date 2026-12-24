@@ -202,6 +202,17 @@ func (h *ProfileHandler) loadActivity(profile *models.PublicProfile, email strin
 		return err
 	}
 
+	var team models.ProfileOlimtpe
+	err = h.DB.QueryRow(`
+		SELECT t.is_referent, t.duty, (SELECT count(DISTINCT s.id_events) FROM olimtpe_shift_people p JOIN olimtpe_shifts s ON s.id = p.id_shift
+			WHERE p.email = t.email AND s.ends_at < now())
+		FROM olimtpe_team t WHERE t.email = $1`, email).Scan(&team.IsReferent, &team.Duty, &team.Events)
+	if err == nil {
+		profile.Olimtpe = &team
+	} else if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+
 	var bassine models.ProfileBassine
 	err = h.DB.QueryRow(`
 		SELECT score, rank FROM (

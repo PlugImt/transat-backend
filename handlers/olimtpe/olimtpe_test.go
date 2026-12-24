@@ -131,8 +131,8 @@ type m = map[string]any
 // staff sets two referents, one member, and "respo" on duty now while "late" comes later.
 func (f *fixture) staff() {
 	f.call(204, "admin", "PUT", "/olimtpe/team/"+f.ids["ref1"], m{"is_referent": true, "phone": "06 00 00 00 01"})
-	f.call(204, "ref1", "PUT", "/olimtpe/team/"+f.ids["ref2"], m{"is_referent": true, "phone": "06 00 00 00 02"})
-	f.call(204, "ref1", "PUT", "/olimtpe/team/"+f.ids["comm"], m{"duty": "Communication"})
+	f.call(204, "admin", "PUT", "/olimtpe/team/"+f.ids["ref2"], m{"is_referent": true, "phone": "06 00 00 00 02"})
+	f.call(204, "admin", "PUT", "/olimtpe/team/"+f.ids["comm"], m{"duty": "Communication"})
 	now := time.Now()
 	f.call(200, "comm", "PUT", fmt.Sprintf("/olimtpe/events/%d", f.event), m{"shifts": []m{
 		{"starts_at": now.Add(-time.Hour), "ends_at": now.Add(time.Hour), "people": []m{{"public_id": f.ids["respo"]}}},
@@ -153,14 +153,24 @@ func sorted(in []string) string { in = slices.Clone(in); slices.Sort(in); return
 
 func TestTeamAndDuty(t *testing.T) {
 	f := newFixture(t)
-	// Only the team and admins change anything.
+	// Only the respos of the club and admins change the team and the contacts; "student" organizes the event.
+	f.exec(`INSERT INTO clubs (id_clubs, name, picture) VALUES (902, 'OL''IMT''PE', 'p')`)
+	f.exec(`INSERT INTO roles (name, description) VALUES ('ol''imt''pe_respo', '')`)
+	f.exec(`INSERT INTO newf_roles (email, id_roles) SELECT 'late@example.org', id_roles FROM roles WHERE name = 'ol''imt''pe_respo'`)
 	f.call(403, "student", "PUT", "/olimtpe/team/"+f.ids["student"], m{"is_referent": true, "phone": "0600000000"})
-	f.call(403, "student", "PUT", fmt.Sprintf("/olimtpe/events/%d", f.event), m{"shifts": []m{}})
-	f.call(403, "student", "GET", "/olimtpe/people?q=ref", nil)
+	f.call(403, "respo", "PUT", fmt.Sprintf("/olimtpe/events/%d", f.event), m{"shifts": []m{}})
+	f.call(200, "student", "PUT", fmt.Sprintf("/olimtpe/events/%d", f.event), m{"shifts": []m{}})
+	f.call(404, "student", "PUT", "/olimtpe/events/999999", m{"shifts": []m{}})
+	f.call(200, "student", "GET", "/olimtpe/people?q=ref", nil)
 	f.call(401, "", "GET", "/olimtpe", nil)
 	f.call(400, "admin", "PUT", "/olimtpe/team/"+f.ids["ref1"], m{"is_referent": true})
 	f.staff()
 	f.call(403, "comm", "PUT", "/olimtpe/team/"+f.ids["student"], m{"duty": "x"})
+	f.call(403, "ref1", "PUT", "/olimtpe/team/"+f.ids["student"], m{"duty": "x"})
+	f.call(403, "ref1", "POST", "/olimtpe/contacts", m{"section": "school", "name": "x", "phone": "17"})
+	if r := f.call(200, "ref1", "GET", "/olimtpe", nil)["rights"].(m); r["can_manage"] != false || r["can_plan"] != true {
+		t.Errorf("rights of a referent: %v", r)
+	}
 	f.call(403, "comm", "POST", "/olimtpe/contacts", m{"section": "school", "name": "x", "phone": "17"})
 
 	page := f.call(200, "student", "GET", "/olimtpe", nil)
@@ -189,9 +199,9 @@ func TestTeamAndDuty(t *testing.T) {
 	if got := f.raw(200, "comm", "GET", "/olimtpe/people?q=elodie%20test%20ref", nil); !strings.Contains(string(got), f.ids["ref1"]) {
 		t.Errorf("search: %s", got)
 	}
-	contact := f.call(200, "ref1", "POST", "/olimtpe/contacts", m{"section": "school", "name": "Infirmerie", "phone": "02 00 00 00 00"})
-	f.call(200, "ref1", "PUT", fmt.Sprintf("/olimtpe/contacts/%v", contact["id"]), m{"section": "school", "name": "Infirmerie", "address": "Bureau 1"})
-	f.call(204, "ref1", "DELETE", fmt.Sprintf("/olimtpe/contacts/%v", contact["id"]), nil)
+	contact := f.call(200, "late", "POST", "/olimtpe/contacts", m{"section": "school", "name": "Infirmerie", "phone": "02 00 00 00 00"})
+	f.call(200, "late", "PUT", fmt.Sprintf("/olimtpe/contacts/%v", contact["id"]), m{"section": "school", "name": "Infirmerie", "address": "Bureau 1"})
+	f.call(204, "late", "DELETE", fmt.Sprintf("/olimtpe/contacts/%v", contact["id"]), nil)
 }
 
 func TestAnonymousReportLeavesNoTrace(t *testing.T) {

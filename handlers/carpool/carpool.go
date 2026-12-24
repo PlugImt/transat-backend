@@ -69,11 +69,6 @@ type Passenger struct {
 	Phone   string `json:"phone,omitempty"`
 }
 
-type eventLabel struct {
-	ID   int    `json:"id"`
-	Name string `json:"name"`
-}
-
 type Trip struct {
 	ID        string        `json:"id"`
 	Driver    campus.Person `json:"driver"`
@@ -84,7 +79,6 @@ type Trip struct {
 	Price     int           `json:"price"`
 	Luggage   string        `json:"luggage"`
 	Note      string        `json:"note"`
-	Event     *eventLabel   `json:"event"`
 	Series    *string       `json:"series"`
 	Distance  int           `json:"distance"`
 	Duration  int           `json:"duration"`
@@ -106,9 +100,9 @@ type Trip struct {
 // load reads trips with their places and passengers, as the caller may see them.
 func (h *Handler) load(ctx context.Context, who, where string, args ...any) ([]Trip, error) {
 	rows, err := h.db.QueryContext(ctx, `
-		SELECT t.id::text, t.driver, `+campus.PersonColumns+`, COALESCE(n.phone_number, ''), t.departs_at, t.seats, t.price, t.luggage, t.note, e.id_events, e.name, t.series::text,
+		SELECT t.id::text, t.driver, `+campus.PersonColumns+`, COALESCE(n.phone_number, ''), t.departs_at, t.seats, t.price, t.luggage, t.note, t.series::text,
 		       t.distance, t.duration, t.route, t.cancelled_at IS NOT NULL
-		FROM carpool_trips t JOIN newf n ON n.email = t.driver LEFT JOIN events e ON e.id_events = t.id_events
+		FROM carpool_trips t JOIN newf n ON n.email = t.driver
 		WHERE (t.driver = $1 OR NOT EXISTS (SELECT 1 FROM carpool_reports r WHERE r.reporter = $1 AND r.reported = t.driver)) AND `+where, append([]any{who}, args...)...)
 	if err != nil {
 		return nil, err
@@ -119,14 +113,9 @@ func (h *Handler) load(ctx context.Context, who, where string, args ...any) ([]T
 	var ids []string
 	for rows.Next() {
 		t := Trip{Places: []geo.Place{}, Passengers: []Passenger{}}
-		var event sql.NullInt64
-		var name sql.NullString
-		if err := rows.Scan(append(append([]any{&t.ID, &t.driver}, t.Driver.Fields()...), &t.Phone, &t.DepartsAt, &t.Seats, &t.Price, &t.Luggage, &t.Note, &event, &name, &t.Series,
+		if err := rows.Scan(append(append([]any{&t.ID, &t.driver}, t.Driver.Fields()...), &t.Phone, &t.DepartsAt, &t.Seats, &t.Price, &t.Luggage, &t.Note, &t.Series,
 			&t.Distance, &t.Duration, &t.Route, &t.Cancelled)...); err != nil {
 			return nil, err
-		}
-		if event.Valid {
-			t.Event = &eventLabel{int(event.Int64), name.String}
 		}
 		t.IsDriver, t.Exact, t.Free = t.driver == who, t.driver == who, t.Seats
 		t.line = geo.Decode(t.Route)
@@ -257,7 +246,7 @@ func point(c *fiber.Ctx, prefix string) (geo.Point, bool) {
 	return p, err == nil && err2 == nil && validPoint(p)
 }
 
-// Search finds trips: GET /carpool/trips?from_lat&from_lon&to_lat&to_lon&day&event&near. A trip fits when it goes near
+// Search finds trips: GET /carpool/trips?from_lat&from_lon&to_lat&to_lon&day&near. A trip fits when it goes near
 // the start, then near the arrival, in that order, also when both are only on its way.
 func (h *Handler) Search(c *fiber.Ctx) error {
 	ctx, who, now := c.UserContext(), campus.Email(c), h.now()
@@ -269,10 +258,6 @@ func (h *Handler) Search(c *fiber.Ctx) error {
 		}
 		where += ` AND t.departs_at >= $3 AND t.departs_at < $4`
 		args = append(args, d, d.AddDate(0, 0, 1))
-	}
-	if event := c.QueryInt("event"); event > 0 {
-		args = append(args, event)
-		where += fmt.Sprintf(` AND t.id_events = $%d`, len(args)+1)
 	}
 	trips, err := h.load(ctx, who, where+` ORDER BY t.departs_at LIMIT 500`, args...)
 	if err != nil {
@@ -385,7 +370,6 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		Price     int         `json:"price"`
 		Luggage   string      `json:"luggage"`
 		Note      string      `json:"note"`
-		Event     *int        `json:"event_id"`
 		Repeat    *struct {
 			Days  []int     `json:"days"`
 			Until time.Time `json:"until"`
@@ -437,9 +421,9 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		for i, d := range dates {
 			var id string
 			if err := tx.QueryRowContext(ctx, `
-				INSERT INTO carpool_trips (driver, departs_at, seats, price, luggage, note, id_events, series, distance, duration, route)
-				VALUES ($1, $2, $3, $4, $5, $6, $7, $8::uuid, $9, $10, $11) RETURNING id::text`,
-				who, d, req.Seats, req.Price, req.Luggage, req.Note, req.Event, series, route.Distance, route.Duration, route.Line).Scan(&id); err != nil {
+				INSERT INTO carpool_trips (driver, departs_at, seats, price, luggage, note, series, distance, duration, route)
+				VALUES ($1, $2, $3, $4, $5, $6, $7::uuid, $8, $9, $10) RETURNING id::text`,
+				who, d, req.Seats, req.Price, req.Luggage, req.Note, series, route.Distance, route.Duration, route.Line).Scan(&id); err != nil {
 				return err
 			}
 			for j, p := range req.Places {

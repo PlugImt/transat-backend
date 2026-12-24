@@ -17,6 +17,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/lib/pq"
+	"github.com/plugimt/transat-backend/handlers/campus"
 	"github.com/plugimt/transat-backend/models"
 	"github.com/plugimt/transat-backend/services"
 	"github.com/plugimt/transat-backend/services/push"
@@ -75,11 +76,14 @@ type EventDuty struct {
 	Shifts    []Shift    `json:"shifts"`
 }
 
-// Rights of the caller. CanManage: the team and the contacts. CanPlan: who is on duty at events.
+// Rights of the caller. CanManage: the team and the contacts, for the respos of the OL'IMT'PE club and the
+// administrators only. CanPlan: who is on duty at any event; the organizers of an event also do it for their own.
 type Rights struct {
 	IsReferent bool `json:"is_referent"`
 	CanManage  bool `json:"can_manage"`
 	CanPlan    bool `json:"can_plan"`
+	// student: a validated account, who may look for people.
+	student bool
 }
 
 const (
@@ -107,13 +111,20 @@ func serverError(c *fiber.Ctx, what string, err error) error {
 func tooLong(s string, max int) bool { return utf8.RuneCountInString(s) > max }
 
 func (h *Handler) rights(ctx context.Context, who string) (Rights, error) {
-	var admin, member, referent bool
+	var admin, respo, member, referent, student bool
 	err := h.db.QueryRowContext(ctx, `
 		SELECT EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles WHERE nr.email = $1 AND r.name = 'ADMIN'),
+		       EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles JOIN clubs c ON r.name = `+campus.RespoRole+`
+		               WHERE nr.email = $1 AND regexp_replace(lower(c.name), '[^a-z]', '', 'g') = 'olimtpe'),
 		       EXISTS (SELECT 1 FROM olimtpe_team WHERE email = $1),
-		       EXISTS (SELECT 1 FROM olimtpe_team WHERE email = $1 AND is_referent)`, who).Scan(&admin, &member, &referent)
-	return Rights{IsReferent: referent, CanManage: admin || referent, CanPlan: admin || member}, err
+		       EXISTS (SELECT 1 FROM olimtpe_team WHERE email = $1 AND is_referent),
+		       EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles WHERE nr.email = $1 AND r.name = 'NEWF')`, who).
+		Scan(&admin, &respo, &member, &referent, &student)
+	return Rights{IsReferent: referent, CanManage: admin || respo, CanPlan: admin || respo || member, student: admin || student}, err
 }
+
+// CanSearch: anybody may organize an event, hence look for the people on duty there.
+func (r Rights) CanSearch() bool { return r.student }
 
 // Require lets in the callers for whom allowed is true.
 func (h *Handler) Require(allowed func(Rights) bool) fiber.Handler {
@@ -292,6 +303,20 @@ func (h *Handler) SetEvent(c *fiber.Ctx) error {
 	id, err := strconv.Atoi(c.Params("id"))
 	if err != nil {
 		return fail(c, fiber.StatusBadRequest, "invalid", "Invalid event")
+	}
+	if rights, err := h.rights(c.UserContext(), email(c)); err != nil {
+		return serverError(c, "rights", err)
+	} else if !rights.CanPlan {
+		organizer, err := campus.ManagesEvent(c.UserContext(), h.db, email(c), id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fail(c, fiber.StatusNotFound, "not_found", "Event not found")
+		}
+		if err != nil {
+			return serverError(c, "rights", err)
+		}
+		if !organizer {
+			return fail(c, fiber.StatusForbidden, "forbidden", "Only the organizers and the OL'IMT'PE team can do this")
+		}
 	}
 	var req struct {
 		Shifts []shiftInput `json:"shifts"`

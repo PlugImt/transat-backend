@@ -177,6 +177,7 @@ message_title = "OL'IMT'PE"
 message_message = "New message in a report"
 
 [ticket_notification]
+open = "Tickets are available!"
 promoted = "A place is free: you have a ticket!"
 
 [event_photos_notification]

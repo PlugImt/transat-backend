@@ -18,7 +18,6 @@ import (
 	"github.com/plugimt/transat-backend/handlers"
 	"github.com/plugimt/transat-backend/handlers/carpool"
 	"github.com/plugimt/transat-backend/handlers/club"
-	"github.com/plugimt/transat-backend/handlers/crowd"
 	devicesHandler "github.com/plugimt/transat-backend/handlers/devices"
 	olimtpeHandler "github.com/plugimt/transat-backend/handlers/olimtpe"
 	photoboothHandler "github.com/plugimt/transat-backend/handlers/photobooth"
@@ -320,22 +319,6 @@ func main() {
 	routes.SetupDeviceRoutes(app, devicesHandler.NewHandler(devicesService.NewService(db, deviceConfig)))
 	routes.SetupTraqRoutes(app, db)
 	routes.SetupFileRoutes(app, db, r2Service)
-	ruCrowd := crowd.NewHandler(db)
-	routes.SetupCrowdRoutes(app, ruCrowd)
-	if _, err := c.AddFunc("@every 1m", func() {
-		if err := ruCrowd.Sample(context.Background()); err != nil {
-			log.Printf("Restaurant crowd: %v", err)
-		}
-	}); err != nil {
-		log.Printf("Restaurant crowd scheduling failed: %v", err)
-	}
-	if _, err := c.AddFunc("@every 1h", func() {
-		if err := ruCrowd.Purge(context.Background()); err != nil {
-			log.Printf("Restaurant crowd purge: %v", err)
-		}
-	}); err != nil {
-		log.Printf("Restaurant crowd purge scheduling failed: %v", err)
-	}
 	routes.SetupRestaurantRoutes(app, restHandler)
 	routes.SetupClubRoutes(app, db, clubsHandler)
 	routes.SetupPlanningRoutes(app, db)
@@ -343,7 +326,24 @@ func main() {
 	routes.SetupWashingMachineRoutes(app)
 	routes.SetupWeatherRoutes(app, weatherHandler)
 	routes.SetupBusDepartureRoutes(app, gtfsService)
-	routes.SetupEventRoutes(app, db, eventHandler, ticketsHandler.NewHandler(db, notificationService))
+	tickets := ticketsHandler.NewHandler(db, notificationService)
+	routes.SetupEventRoutes(app, db, eventHandler, tickets)
+	if _, err := c.AddFunc("@every 1m", func() {
+		if err := tickets.AnnounceOpenings(context.Background()); err != nil {
+			log.Printf("Ticket openings: %v", err)
+		}
+	}); err != nil {
+		log.Printf("Ticket openings scheduling failed: %v", err)
+	}
+	linkAlbums := func() {
+		if err := eventalbums.LinkAll(context.Background(), db); err != nil {
+			log.Printf("Albums of events: %v", err)
+		}
+	}
+	go linkAlbums() // Past events too, from the first start.
+	if _, err := c.AddFunc("@every 1h", linkAlbums); err != nil {
+		log.Printf("Albums of events scheduling failed: %v", err)
+	}
 	routes.SetupReservationRoutes(app, db, reservationDiscordService, reservationService)
 	routes.SetupBassineRoutes(app, db)
 	routes.SetupAccessRoutes(app, db)

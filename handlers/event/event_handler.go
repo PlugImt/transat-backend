@@ -12,6 +12,7 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/nicksnyder/go-i18n/v2/i18n"
+	"github.com/plugimt/transat-backend/handlers/campus"
 	appI18n "github.com/plugimt/transat-backend/i18n"
 	"github.com/plugimt/transat-backend/models"
 	"github.com/plugimt/transat-backend/services"
@@ -860,7 +861,7 @@ func utcPtr(t *time.Time) *time.Time {
 	return &u
 }
 
-// UpdateEvent updates event information (only creator can update)
+// UpdateEvent updates event information
 func (h *EventHandler) UpdateEvent(c *fiber.Ctx) error {
 	utils.LogHeader("🎉 Update Event")
 
@@ -875,8 +876,8 @@ func (h *EventHandler) UpdateEvent(c *fiber.Ctx) error {
 	utils.LogLineKeyValue(utils.LevelInfo, "Event ID", eventID)
 	utils.LogLineKeyValue(utils.LevelInfo, "User", userEmail)
 
-	var creator string
-	err = h.db.QueryRow("SELECT creator FROM events WHERE id_events = $1", eventID).Scan(&creator)
+	// Its creator, the respos of its club and the administrators, as for its tickets.
+	allowed, err := campus.ManagesEvent(c.UserContext(), h.db, userEmail, eventID)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			utils.LogMessage(utils.LevelWarn, "Event not found")
@@ -888,10 +889,10 @@ func (h *EventHandler) UpdateEvent(c *fiber.Ctx) error {
 		return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "Failed to get event information"})
 	}
 
-	if creator != userEmail {
+	if !allowed {
 		utils.LogMessage(utils.LevelWarn, "User not authorized to update event")
 		utils.LogFooter()
-		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Only event creators can update event information"})
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Only the organizers can update event information"})
 	}
 
 	var raw map[string]interface{}

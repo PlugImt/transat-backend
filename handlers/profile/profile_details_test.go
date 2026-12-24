@@ -51,6 +51,9 @@ func TestProfileDetailsAndClubs(t *testing.T) {
 	if code != 200 || p.Socials == nil || p.Prompts == nil || p.Pronouns != "" {
 		t.Fatalf("empty profile: %d %+v", code, p)
 	}
+	if p.Olimtpe != nil {
+		t.Error("not in the team")
+	}
 	if len(p.Clubs) != 2 || p.Clubs[0].Name != "BDE" || !p.Clubs[0].IsRespo || p.Clubs[0].Title == nil || *p.Clubs[0].Title != "Président" || p.Clubs[1].Name != "Echecs" {
 		t.Errorf("clubs: %+v", p.Clubs)
 	}
@@ -63,6 +66,20 @@ func TestProfileDetailsAndClubs(t *testing.T) {
 	code, p = call("PATCH", "/users/me/profile", `{"bio":"Salut"}`)
 	if code != 200 || p.Bio != "Salut" || p.Hometown != "Nantes" || len(p.Prompts) != 1 {
 		t.Errorf("partial update: %d %+v", code, p)
+	}
+	// Two slots of the same past event count once, those to come do not.
+	for _, q := range []string{
+		`INSERT INTO olimtpe_team (email, duty) VALUES ('social@imt-atlantique.net', 'Communication')`,
+		`INSERT INTO events (id_events, name, location, start_date, end_date, creator, id_club) SELECT i, 'x', 'x', now(), now(), 'social@imt-atlantique.net', 901 FROM generate_series(801, 802) i`,
+		`INSERT INTO olimtpe_shifts (id, id_events, starts_at, ends_at) VALUES (1, 801, now() - interval '5 hours', now() - interval '3 hours'), (2, 801, now() - interval '3 hours', now() - interval '1 hour'), (3, 802, now(), now() + interval '1 hour')`,
+		`INSERT INTO olimtpe_shift_people (id_shift, email) SELECT i, 'social@imt-atlantique.net' FROM generate_series(1, 3) i`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("seed %q: %v", q, err)
+		}
+	}
+	if _, p = call("GET", "/users/me", ""); p.Olimtpe == nil || p.Olimtpe.Events != 1 || p.Olimtpe.Duty != "Communication" {
+		t.Errorf("team: %+v", p.Olimtpe)
 	}
 	if code, _ := call("PATCH", "/users/me/profile", `{"accent_color":"blue"}`); code != 400 {
 		t.Errorf("bad color accepted: %d", code)

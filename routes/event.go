@@ -17,6 +17,7 @@ func SetupEventRoutes(router fiber.Router, db *sql.DB, eventHandler *event.Event
 
 	eventGroup.Get("", eventHandler.GetEvent)
 	eventGroup.Get("/", eventHandler.GetEvent)
+	eventGroup.Get("/albums", t.Albums)
 	eventGroup.Get("/:id", eventHandler.GetEventByID)
 	eventGroup.Get("/:id/members", eventHandler.GetEventMembers)
 	eventGroup.Post("", eventHandler.CreateEvent)

@@ -123,7 +123,7 @@ func TestSearchFollowsTheWay(t *testing.T) {
 		want int
 	}{
 		{"", 1}, {at(nantes, "from") + "&" + at(rennes, "to"), 1}, {at(rennes, "from") + "&" + at(nantes, "to"), 0}, {at(half, "from") + "&" + at(rennes, "to"), 1},
-		{"to_lat=43.6&to_lon=1.44", 0}, {"day=2020-01-01", 0}, {"day=" + time.Now().Add(26*time.Hour).In(utils.ParisLocation).Format("2006-01-02"), 1}, {fmt.Sprintf("event=%d", f.Event), 0},
+		{"to_lat=43.6&to_lon=1.44", 0}, {"day=2020-01-01", 0}, {"day=" + time.Now().Add(26*time.Hour).In(utils.ParisLocation).Format("2006-01-02"), 1},
 	} {
 		if got := find(c.q); got != c.want {
 			t.Errorf("%q: %d trips, want %d", c.q, got, c.want)

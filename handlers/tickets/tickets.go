@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -74,23 +75,26 @@ func Verify(key *ecdsa.PublicKey, code string) (event int, ticket string, ok boo
 }
 
 type settings struct {
-	Capacity *int       `json:"capacity"`
-	ClosesAt *time.Time `json:"closes_at"`
-	Waitlist bool       `json:"waitlist"`
-	enabled  bool
-	key      *ecdsa.PrivateKey
-	name     string
-	end      time.Time
+	Capacity *int
+	OpensAt  *time.Time
+	ClosesAt *time.Time
+	Waitlist bool
+	// url is the ticket office when tickets are sold elsewhere; empty when they are taken in the app.
+	url     string
+	enabled bool
+	key     *ecdsa.PrivateKey
+	name    string
+	end     time.Time
 }
 
 // load reads the ticketing of an event; found is false when it has none. sql.ErrNoRows: no such event.
 func (h *Handler) load(ctx context.Context, q campus.Queryer, event int, lock string) (s settings, found bool, err error) {
-	if err = q.QueryRowContext(ctx, `SELECT name, end_date FROM events WHERE id_events = $1`, event).Scan(&s.name, &s.end); err != nil {
+	if err = q.QueryRowContext(ctx, `SELECT name, COALESCE(end_date, start_date + interval '6 hours') FROM events WHERE id_events = $1`, event).Scan(&s.name, &s.end); err != nil {
 		return s, false, err
 	}
 	var der []byte
-	err = q.QueryRowContext(ctx, `SELECT capacity, closes_at, waitlist, enabled, private_key FROM event_ticketing WHERE id_events = $1`+lock, event).
-		Scan(&s.Capacity, &s.ClosesAt, &s.Waitlist, &s.enabled, &der)
+	err = q.QueryRowContext(ctx, `SELECT capacity, opens_at, closes_at, waitlist, url, enabled, private_key FROM event_ticketing WHERE id_events = $1`+lock, event).
+		Scan(&s.Capacity, &s.OpensAt, &s.ClosesAt, &s.Waitlist, &s.url, &s.enabled, &der)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, false, nil
 	}
@@ -169,7 +173,13 @@ func (h *Handler) send(c *fiber.Ctx, id int) error {
 	}
 	out["capacity"], out["closes_at"], out["waitlist"] = s.Capacity, s.ClosesAt, s.Waitlist
 	out["valid"], out["waiting"] = valid, waiting
-	out["open"] = s.enabled && h.open(s)
+	out["opens_at"], out["external"] = s.OpensAt, s.url != ""
+	open := s.enabled && h.open(s)
+	out["open"] = open
+	// The link is a secret until the opening: the app cannot show what it does not get.
+	if s.url != "" && (open || manage) {
+		out["url"] = s.url
+	}
 	mine, err := h.mine(ctx, s, id, who)
 	if err != nil {
 		return campus.ServerError(c, "ticket", err)
@@ -192,7 +202,7 @@ func (h *Handler) send(c *fiber.Ctx, id int) error {
 
 func (h *Handler) open(s settings) bool {
 	now := h.now()
-	return now.Before(s.end) && (s.ClosesAt == nil || now.Before(*s.ClosesAt))
+	return now.Before(s.end) && (s.OpensAt == nil || !now.Before(*s.OpensAt)) && (s.ClosesAt == nil || now.Before(*s.ClosesAt))
 }
 
 func (h *Handler) mine(ctx context.Context, s settings, event int, who string) (*ticket, error) {
@@ -257,11 +267,19 @@ func (h *Handler) Set(c *fiber.Ctx) error {
 	var req struct {
 		Enabled  bool       `json:"enabled"`
 		Capacity *int       `json:"capacity"`
+		OpensAt  *time.Time `json:"opens_at"`
 		ClosesAt *time.Time `json:"closes_at"`
 		Waitlist bool       `json:"waitlist"`
+		URL      string     `json:"url"`
 	}
-	if err := c.BodyParser(&req); err != nil || (req.Capacity != nil && (*req.Capacity < 1 || *req.Capacity > maxCapacity)) {
+	if err := c.BodyParser(&req); err != nil || (req.Capacity != nil && (*req.Capacity < 1 || *req.Capacity > maxCapacity)) ||
+		(req.OpensAt != nil && req.ClosesAt != nil && !req.OpensAt.Before(*req.ClosesAt)) {
 		return campus.Invalid(c, "Invalid tickets")
+	}
+	if req.URL = strings.TrimSpace(req.URL); req.URL != "" {
+		if u, err := url.Parse(req.URL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || campus.TooLong(req.URL, 500) {
+			return campus.Fail(c, fiber.StatusBadRequest, "url", "Invalid link")
+		}
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -276,9 +294,12 @@ func (h *Handler) Set(c *fiber.Ctx) error {
 	err = h.locked(ctx, func(tx *sql.Tx) error {
 		// The key never changes once made: tickets already taken must stay valid.
 		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO event_ticketing (id_events, enabled, capacity, closes_at, waitlist, private_key) VALUES ($1, $2, $3, $4, $5, $6)
-			ON CONFLICT (id_events) DO UPDATE SET enabled = EXCLUDED.enabled, capacity = EXCLUDED.capacity, closes_at = EXCLUDED.closes_at, waitlist = EXCLUDED.waitlist`,
-			id, req.Enabled, req.Capacity, req.ClosesAt, req.Waitlist, der); err != nil {
+			INSERT INTO event_ticketing (id_events, enabled, capacity, closes_at, waitlist, private_key, opens_at, url) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+			ON CONFLICT (id_events) DO UPDATE SET enabled = EXCLUDED.enabled, capacity = EXCLUDED.capacity, closes_at = EXCLUDED.closes_at, waitlist = EXCLUDED.waitlist,
+				opens_at = EXCLUDED.opens_at, url = EXCLUDED.url,
+				-- Put off: people are told again when it opens.
+				opening_notified_at = CASE WHEN EXCLUDED.opens_at > $9 THEN NULL ELSE event_ticketing.opening_notified_at END`,
+			id, req.Enabled, req.Capacity, req.ClosesAt, req.Waitlist, der, req.OpensAt, req.URL, h.now()); err != nil {
 			return err
 		}
 		promoted, err = h.promote(ctx, tx, id, req.Capacity)
@@ -361,7 +382,7 @@ func (h *Handler) Take(c *fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if !found || !s.enabled || !h.open(s) {
+		if !found || !s.enabled || s.url != "" || !h.open(s) {
 			refusal = "closed"
 			return nil
 		}

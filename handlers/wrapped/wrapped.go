@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/lib/pq"
 	"github.com/plugimt/transat-backend/handlers/campus"
 	"github.com/plugimt/transat-backend/handlers/restaurant"
 	"github.com/plugimt/transat-backend/utils"
@@ -61,6 +62,7 @@ type Named struct {
 	ID    int     `json:"id"`
 	Name  string  `json:"name"`
 	Count float64 `json:"count"`
+	Image string  `json:"image,omitempty"`
 }
 
 type Campus struct {
@@ -77,6 +79,8 @@ type Campus struct {
 	CarpoolKm    int    `json:"carpool_km"`
 	Reservations int    `json:"reservations"`
 	NewMembers   int    `json:"new_members"`
+	// Pictures of the year, for the backgrounds.
+	Pictures []string `json:"pictures"`
 }
 
 type Personal struct {
@@ -96,6 +100,8 @@ type Personal struct {
 	Rides     int     `json:"rides"`
 	Hours     int     `json:"reservation_hours"`
 	Clubs     int     `json:"clubs"`
+	// Pictures one is in, then those of the events one went to.
+	Pictures []string `json:"pictures"`
 	// Top is the share of people who did at least as much, from 1 to 100; 0 when it means nothing.
 	EventsTop  int `json:"events_top"`
 	ReviewsTop int `json:"reviews_top"`
@@ -149,6 +155,43 @@ func (r *reader) named(query string, args ...any) *Named {
 	return nil
 }
 
+// drive is where the gallery finds a photo, wide enough for a phone.
+const drive = `'https://lh3.googleusercontent.com/d/' || %s || '=w1080'`
+
+var cover = fmt.Sprintf(drive, "a.cover_photo_id")
+
+const (
+	shownAlbum = `a.visibility = 'published' AND a.deleted_at IS NULL AND NOT a.hidden`
+	shownPhoto = `x.deleted_at IS NULL AND x.duplicate_of IS NULL AND x.media_type = 'image' AND x.has_thumbnail AND NOT x.is_cover`
+)
+
+// illustrate finds a picture for something: the first that gives one.
+func (r *reader) illustrate(n *Named, queries ...string) *Named {
+	for _, q := range queries {
+		if n != nil && n.Image == "" && r.err == nil {
+			err := r.db.QueryRowContext(r.ctx, q, n.ID).Scan(&n.Image)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				r.err = err
+			}
+		}
+	}
+	return n
+}
+
+// The album of an event shows it better than its poster.
+var ofEvent = []string{
+	`SELECT ` + cover + ` FROM event_albums l JOIN photo_albums a ON a.id_photo_albums = l.album_id WHERE l.id_events = $1 AND a.cover_photo_id IS NOT NULL AND ` + shownAlbum,
+	`SELECT COALESCE(picture, '') FROM events WHERE id_events = $1`,
+}
+
+const ofClub = `SELECT COALESCE(picture, '') FROM clubs WHERE id_clubs = $1`
+
+func (r *reader) pictures(query string, args ...any) []string {
+	out := []string{}
+	r.scan(`SELECT COALESCE(array_agg(url), '{}') FROM (`+query+`) p`, args, pq.Array(&out))
+	return out
+}
+
 func dish(n *Named) *Named {
 	if n != nil {
 		n.Name = restaurant.DishName(n.Name)
@@ -177,6 +220,17 @@ func (h *Handler) campus(ctx context.Context, e Edition) (Campus, error) {
 	albums := `a.visibility = 'published' AND a.deleted_at IS NULL AND NOT a.hidden AND a.parent_album_id IS NULL AND a.photo_count > 0 AND ` + in("a.event_date")
 	r.count(&c.Photos, `SELECT COALESCE(sum(a.photo_count), 0) FROM photo_albums a WHERE `+albums)
 	c.TopAlbum = r.named(`SELECT a.id_photo_albums, a.title, a.photo_count FROM photo_albums a WHERE ` + albums + ` ORDER BY a.photo_count DESC, a.id_photo_albums LIMIT 1`)
+	r.illustrate(c.TopEvent, ofEvent...)
+	r.illustrate(c.TopClub, ofClub)
+	r.illustrate(c.TopAlbum, `SELECT `+cover+` FROM photo_albums a WHERE a.id_photo_albums = $1 AND a.cover_photo_id IS NOT NULL`)
+	// The cover of the ten biggest albums, then two more pictures of each: always the same ones.
+	c.Pictures = r.pictures(`WITH big AS (SELECT a.id_photo_albums, a.cover_photo_id, a.photo_count FROM photo_albums a WHERE ` + albums + ` ORDER BY a.photo_count DESC, a.id_photo_albums LIMIT 10)
+		SELECT url FROM (
+			SELECT 0 AS turn, a.photo_count AS size, ` + cover + ` AS url FROM big a WHERE a.cover_photo_id IS NOT NULL
+			UNION ALL SELECT y.turn, a.photo_count, ` + fmt.Sprintf(drive, "y.drive_file_id") + ` FROM big a CROSS JOIN LATERAL (
+				SELECT x.drive_file_id, row_number() OVER (ORDER BY md5(x.drive_file_id)) AS turn FROM photos x
+				WHERE x.album_id = a.id_photo_albums AND x.drive_file_id IS DISTINCT FROM a.cover_photo_id AND ` + shownPhoto + ` ORDER BY md5(x.drive_file_id) LIMIT 2) y
+		) z ORDER BY turn, size DESC LIMIT 24`)
 	r.count(&c.Reviews, `SELECT count(*) FROM restaurant_articles_notes n WHERE `+in("n.date"))
 	// A dish needs a few opinions to be the favourite of the campus.
 	c.BestDish = dish(r.named(`SELECT a.id_restaurant_articles, a.name, round(avg(n.note), 1) FROM restaurant_articles_notes n JOIN restaurant_articles a USING (id_restaurant_articles)
@@ -207,12 +261,21 @@ func (h *Handler) personal(ctx context.Context, e Edition, who string) (Personal
 	p.FirstOne = r.named(`SELECT e.id_events, e.name, 1 FROM `+mine+` ORDER BY e.start_date LIMIT 1`, who)
 	p.TopClub = r.named(`SELECT c.id_clubs, c.name, count(*) FROM clubs c JOIN events x ON x.id_club = c.id_clubs JOIN (SELECT e.id_events FROM `+mine+`) m ON m.id_events = x.id_events
 		GROUP BY c.id_clubs ORDER BY count(*) DESC, c.id_clubs LIMIT 1`, who)
+	r.illustrate(p.FirstOne, ofEvent...)
+	r.illustrate(p.TopClub, ofClub)
 	r.count(&p.Entries, `SELECT count(*) FROM event_tickets t WHERE t.email = $3 AND `+in("t.scanned_at"), who)
 	r.scan(`SELECT count(*), COALESCE(round(avg(n.note), 1), 0) FROM restaurant_articles_notes n WHERE n.email = $3 AND `+in("n.date"), []any{who}, &p.Reviews, &p.Average)
 	p.BestDish = dish(r.named(`SELECT a.id_restaurant_articles, a.name, n.note FROM restaurant_articles_notes n JOIN restaurant_articles a USING (id_restaurant_articles)
 		WHERE n.email = $3 AND n.note >= 4 AND `+in("n.date")+` ORDER BY n.note DESC, n.date DESC LIMIT 1`, who))
 	// Only for those who asked to find the photos they are in.
 	r.count(&p.Photos, `SELECT count(DISTINCT f.drive_file_id) FROM face_matches f JOIN photos x ON x.drive_file_id = f.drive_file_id WHERE f.email = $3 AND f.rejected_at IS NULL AND `+in("x.taken_at"), who)
+	p.Pictures = r.pictures(`SELECT url FROM (
+			(SELECT 0 AS turn, md5(x.drive_file_id) AS key, `+fmt.Sprintf(drive, "x.drive_file_id")+` AS url FROM photos x JOIN photo_albums a ON a.id_photo_albums = x.album_id AND `+shownAlbum+`
+				WHERE `+shownPhoto+` AND `+in("x.taken_at")+` AND EXISTS (SELECT 1 FROM face_matches f WHERE f.drive_file_id = x.drive_file_id AND f.email = $3 AND f.rejected_at IS NULL)
+				ORDER BY md5(x.drive_file_id) LIMIT 12)
+			UNION ALL (SELECT 1, md5(a.cover_photo_id), `+cover+` FROM event_albums l JOIN photo_albums a ON a.id_photo_albums = l.album_id AND a.cover_photo_id IS NOT NULL AND `+shownAlbum+`
+				WHERE l.id_events IN (SELECT e.id_events FROM `+mine+`) LIMIT 12)
+		) z ORDER BY turn, key LIMIT 16`, who)
 	r.count(&p.Votes, `SELECT count(DISTINCT o.id_poll) FROM poll_votes v JOIN poll_options o ON o.id = v.id_option WHERE v.email = $3 AND `+in("v.voted_at"), who)
 	r.scan(`SELECT count(*), count(*) FILTER (WHERE b.id_option = p.result), COALESCE(sum(p.points) FILTER (WHERE b.id_option = p.result), 0)
 		FROM prediction_bets b JOIN predictions p ON p.id = b.id_prediction WHERE b.email = $3 AND p.result IS NOT NULL AND `+in("p.resolved_at"), []any{who}, &p.Guesses, &p.Right, &p.Points)

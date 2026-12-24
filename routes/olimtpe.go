@@ -29,9 +29,9 @@ func SetupOlimtpeRoutes(router fiber.Router, _ *sql.DB, h *olimtpe.Handler) {
 	group.Post("/reports/:id/messages", h.Reply)
 	group.Post("/reports/:id/share", h.Share)
 
-	plan := h.Require(func(r olimtpe.Rights) bool { return r.CanPlan })
-	group.Get("/people", plan, h.SearchPeople)
-	group.Put("/events/:id", plan, h.SetEvent)
+	group.Get("/people", h.Require(olimtpe.Rights.CanSearch), h.SearchPeople)
+	// The organizers of the event too.
+	group.Put("/events/:id", h.SetEvent)
 
 	manage := h.Require(func(r olimtpe.Rights) bool { return r.CanManage })
 	group.Put("/team/:public_id", manage, h.SetMember)

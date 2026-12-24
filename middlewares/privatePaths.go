@@ -6,13 +6,12 @@ import (
 	"github.com/gofiber/fiber/v2"
 )
 
-// privatePrefixes: everything about OL'IMT'PE (help and reports of sexual and gender-based violence), and the
-// anonymous count of people at the restaurant.
-var privatePrefixes = []string{"/olimtpe", "/ru"}
+// privatePrefixes: everything about OL'IMT'PE (help and reports of sexual and gender-based violence).
+var privatePrefixes = []string{"/olimtpe"}
 
 // IsPrivatePath reports whether a request must leave no trace: no access log, no statistics, no Sentry data. A line
-// saying who opened these pages, and when, would be enough to guess who sent an anonymous report, or who eats
-// where. Routes ignore case, so this does too.
+// saying who opened these pages, and when, would be enough to guess who sent an anonymous report. Routes ignore
+// case, so this does too.
 func IsPrivatePath(path string) bool {
 	path = strings.ToLower(path)
 	for _, prefix := range privatePrefixes {

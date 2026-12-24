@@ -165,6 +165,7 @@ message_title = "OL'IMT'PE"
 message_message = "Neue Nachricht in einer Meldung"
 
 [ticket_notification]
+open = "Die Tickets sind verfügbar!"
 promoted = "Ein Platz ist frei: Du hast ein Ticket!"
 
 [event_photos_notification]

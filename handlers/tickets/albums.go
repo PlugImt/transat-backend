@@ -27,6 +27,15 @@ func (h *Handler) sendAlbum(c *fiber.Ctx, id int) error {
 	return c.JSON(fiber.Map{"album": st.Album, "source": st.Source, "suggestions": st.Suggestions, "can_manage": manage})
 }
 
+// Albums returns every event that has an album: GET /event/albums.
+func (h *Handler) Albums(c *fiber.Ctx) error {
+	links, err := eventalbums.All(c.UserContext(), h.db)
+	if err != nil {
+		return campus.ServerError(c, "albums", err)
+	}
+	return c.JSON(links)
+}
+
 // SetAlbum links the event to an album, or to none (album_id 0): PUT /event/:id/album.
 func (h *Handler) SetAlbum(c *fiber.Ctx) error {
 	id, err := h.manager(c)

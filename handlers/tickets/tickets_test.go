@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/plugimt/transat-backend/handlers/campus/campustest"
 	"github.com/plugimt/transat-backend/handlers/tickets"
@@ -20,6 +21,7 @@ type m = campustest.M
 func setup(t *testing.T, people ...string) (*campustest.Fixture, string) {
 	f := campustest.New(t, people...)
 	h := tickets.NewHandler(f.DB, f.Push)
+	f.App.Get("/event/albums", h.Albums)
 	g := f.App.Group("/event/:id")
 	g.Get("/tickets", h.Get)
 	g.Put("/tickets", h.Set)
@@ -134,21 +136,51 @@ func TestDoor(t *testing.T) {
 	}
 }
 
-func TestSimilarity(t *testing.T) {
-	for _, c := range []struct {
-		a, b string
-		sure bool
-	}{
-		{"Soirée Tonus", "2026-12-23 TONUS", true},
-		{"Gala de l'IMT", "Gala 2027", true},
-		{"Soirée Halloween", "Halloween au foyer", true},
-		{"Soirée Tonus", "Tournoi de foot", false},
-		{"Soirée", "Soirée", false}, // Says nothing: ask.
-	} {
-		if got := eventalbums.Similarity(c.a, c.b) >= 0.6; got != c.sure {
-			t.Errorf("%q / %q: %v", c.a, c.b, got)
+func TestOpening(t *testing.T) {
+	f, p := setup(t, "fan", "late")
+	h := tickets.NewHandler(f.DB, f.Push)
+	open := func(want int) {
+		t.Helper()
+		if err := h.AnnounceOpenings(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if len(f.Push.Sent) != want {
+			t.Fatalf("%d announcements, want %d", len(f.Push.Sent), want)
 		}
 	}
+	for _, who := range []string{"fan", "orga"} {
+		f.Exec(`INSERT INTO events_attendents (email, id_events) VALUES ($1, $2)`, who+"@example.org", f.Event)
+	}
+	later := time.Now().Add(time.Hour)
+	f.Call(400, "orga", "PUT", p+"/tickets", m{"enabled": true, "url": "javascript:alert(1)"})
+	f.Call(400, "orga", "PUT", p+"/tickets", m{"enabled": true, "opens_at": later, "closes_at": later})
+	f.Call(200, "orga", "PUT", p+"/tickets", m{"enabled": true, "opens_at": later, "url": "https://tickets.example.org/gala"})
+	open(0)
+	if st := f.Map(200, "fan", "GET", p+"/tickets", nil); st["url"] != nil || st["external"] != true || st["open"] != false || st["opens_at"] == nil {
+		t.Errorf("before the opening: %v", st)
+	}
+	if st := f.Map(200, "orga", "GET", p+"/tickets", nil); st["url"] == nil {
+		t.Errorf("the organizer lost the link: %v", st)
+	}
+	f.Exec(`UPDATE event_ticketing SET opens_at = now() - interval '1 second'`)
+	open(1)
+	if to := f.Push.Sent[0].Audience.Emails; len(to) != 1 || to[0] != "fan@example.org" {
+		t.Errorf("told: %v", to)
+	}
+	open(1)
+	if st := f.Map(200, "late", "GET", p+"/tickets", nil); st["url"] != "https://tickets.example.org/gala" {
+		t.Errorf("open: %v", st)
+	}
+	f.Call(409, "late", "POST", p+"/tickets/mine", nil) // Sold elsewhere.
+	// In the app, later again: nothing can be taken before, and people are told once more.
+	f.Call(200, "orga", "PUT", p+"/tickets", m{"enabled": true, "opens_at": later})
+	f.Call(409, "late", "POST", p+"/tickets/mine", nil)
+	f.Exec(`UPDATE event_ticketing SET opens_at = now() - interval '1 second'`)
+	open(2)
+	f.Call(200, "late", "POST", p+"/tickets/mine", nil)
+	// Correcting the rules afterwards is no news.
+	f.Call(200, "orga", "PUT", p+"/tickets", m{"enabled": true, "opens_at": time.Now().Add(-time.Minute), "capacity": 5})
+	open(2)
 }
 
 func TestAlbumOfTheEvent(t *testing.T) {
@@ -167,8 +199,14 @@ func TestAlbumOfTheEvent(t *testing.T) {
 		t.Fatalf("nothing sure yet: %v", st)
 	}
 	album(2, "Tonus de Noël")
-	if st = f.Map(200, "fan", "GET", p+"/album", nil); st["album"].(m)["id"] != 2.0 || len(st["suggestions"].([]any)) != 0 {
+	if err := eventalbums.LinkAll(context.Background(), f.DB); err != nil {
+		t.Fatal(err)
+	}
+	if st = f.Map(200, "fan", "GET", p+"/album", nil); st["album"].(m)["id"] != 2.0 || st["album"].(m)["match"] == nil || len(st["suggestions"].([]any)) != 0 {
 		t.Fatalf("guess: %v", st)
+	}
+	if len(f.Push.Sent) != 0 {
+		t.Fatal("linking old albums tells nobody")
 	}
 	for range 2 {
 		for _, id := range []int{1, 2} {
@@ -189,5 +227,12 @@ func TestAlbumOfTheEvent(t *testing.T) {
 	}
 	if len(f.Push.Sent) != 1 {
 		t.Error("told twice")
+	}
+	// What the organizers chose stays, even when another name fits better.
+	if err := eventalbums.LinkAll(context.Background(), f.DB); err != nil {
+		t.Fatal(err)
+	}
+	if all := f.Call(200, "fan", "GET", "/event/albums", nil).([]any); len(all) != 1 || all[0].(m)["album_id"] != 1.0 || all[0].(m)["event_name"] != "Soirée Tonus" {
+		t.Errorf("links: %v", all)
 	}
 }
