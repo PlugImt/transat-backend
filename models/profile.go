@@ -85,6 +85,8 @@ type ProfileStats struct {
 	Reviews int             `json:"reviews"`
 	Events  int             `json:"events"`
 	Bassine *ProfileBassine `json:"bassine"`
+	// RespoVSS is how many past events they were on duty at for OL'IMT'PE, in the team or not.
+	RespoVSS int `json:"respo_vss"`
 }
 
 // ProfileBadge is a badge shown on a profile, at level 1 to 3.
@@ -93,7 +95,7 @@ type ProfileBadge struct {
 	Level int    `json:"level"`
 }
 
-// ProfileOlimtpe is somebody's place in the OL'IMT'PE team, and at how many events they were on duty.
+// ProfileOlimtpe is somebody's place in the OL'IMT'PE team. Events repeats ProfileStats.RespoVSS for older apps.
 type ProfileOlimtpe struct {
 	IsReferent bool   `json:"is_referent"`
 	Duty       string `json:"duty"`

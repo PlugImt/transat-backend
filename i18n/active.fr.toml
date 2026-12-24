@@ -196,6 +196,8 @@ title = "Ton plat préféré"
 message = "Au menu aujourd'hui : {{.Dish}} 😋"
 
 [carpool_notification]
+match = "Un trajet correspond à ta demande"
+close = "{{.Name}} passe près de ton trajet : demande si c'est possible"
 asked = "{{.Name}} demande une place"
 accepted = "{{.Name}} t'a accepté·e : le trajet est confirmé"
 refused = "{{.Name}} ne peut pas te prendre cette fois"

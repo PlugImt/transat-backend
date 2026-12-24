@@ -238,13 +238,13 @@ func (h *Handler) duties(ctx context.Context, where string, args ...any) ([]Even
 	}
 	rows, err = h.db.QueryContext(ctx, `
 		SELECT s.id_events, s.id, s.starts_at, s.ends_at, n.public_id::text, n.first_name, n.last_name,
-		       COALESCE(n.profile_picture, ''), p.is_referent, COALESCE(t.phone, '')
+		       COALESCE(n.profile_picture, ''), COALESCE(t.is_referent, false), COALESCE(t.phone, '')
 		FROM olimtpe_shifts s
 		JOIN olimtpe_shift_people p ON p.id_shift = s.id
 		JOIN newf n ON n.email = p.email
 		LEFT JOIN olimtpe_team t ON t.email = p.email
 		WHERE s.id_events = ANY($1)
-		ORDER BY s.starts_at, s.ends_at, s.id, p.is_referent DESC, n.first_name, n.last_name`, pq.Array(ids))
+		ORDER BY s.starts_at, s.ends_at, s.id, COALESCE(t.is_referent, false) DESC, n.first_name, n.last_name`, pq.Array(ids))
 	if err != nil {
 		return nil, err
 	}
@@ -292,9 +292,9 @@ func (h *Handler) sendEvent(c *fiber.Ctx, id int) error {
 type shiftInput struct {
 	StartsAt time.Time `json:"starts_at"`
 	EndsAt   time.Time `json:"ends_at"`
-	People   []struct {
-		PublicID   string `json:"public_id"`
-		IsReferent bool   `json:"is_referent"`
+	// Who is a referent is a matter of the team, for the year: not of an evening.
+	People []struct {
+		PublicID string `json:"public_id"`
 	} `json:"people"`
 }
 
@@ -359,9 +359,8 @@ func (h *Handler) SetEvent(c *fiber.Ctx) error {
 		}
 		for _, p := range s.People {
 			res, err := tx.ExecContext(ctx, `
-				INSERT INTO olimtpe_shift_people (id_shift, email, is_referent)
-				SELECT $1, email, $3 FROM newf WHERE public_id = $2::uuid
-				ON CONFLICT (id_shift, email) DO UPDATE SET is_referent = EXCLUDED.is_referent`, shift, p.PublicID, p.IsReferent)
+				INSERT INTO olimtpe_shift_people (id_shift, email) SELECT $1, email FROM newf WHERE public_id = $2::uuid
+				ON CONFLICT (id_shift, email) DO UPDATE SET email = EXCLUDED.email`, shift, p.PublicID)
 			if err != nil {
 				return serverError(c, "slots", err)
 			}
@@ -479,8 +478,8 @@ func (h *Handler) SearchPeople(c *fiber.Ctx) error {
 	}
 	pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q) + "%"
 	rows, err := h.db.QueryContext(c.UserContext(), `
-		SELECT n.public_id::text, n.first_name, n.last_name, COALESCE(n.profile_picture, '')
-		FROM newf n
+		SELECT n.public_id::text, n.first_name, n.last_name, COALESCE(n.profile_picture, ''), COALESCE(t.is_referent, false)
+		FROM newf n LEFT JOIN olimtpe_team t ON t.email = n.email
 		WHERE (`+plain(`n.first_name || ' ' || n.last_name`)+` LIKE `+plain(`$1`)+` OR `+plain(`n.last_name || ' ' || n.first_name`)+` LIKE `+plain(`$1`)+`)
 		  AND EXISTS (SELECT 1 FROM newf_roles nr JOIN roles r ON r.id_roles = nr.id_roles WHERE nr.email = n.email AND r.name IN ('NEWF', 'ADMIN'))
 		ORDER BY n.first_name, n.last_name LIMIT 20`, pattern)
@@ -491,7 +490,7 @@ func (h *Handler) SearchPeople(c *fiber.Ctx) error {
 	out := []Person{}
 	for rows.Next() {
 		var p Person
-		if err := rows.Scan(&p.PublicID, &p.FirstName, &p.LastName, &p.ProfilePicture); err != nil {
+		if err := rows.Scan(&p.PublicID, &p.FirstName, &p.LastName, &p.ProfilePicture, &p.IsReferent); err != nil {
 			return serverError(c, "people", err)
 		}
 		out = append(out, p)

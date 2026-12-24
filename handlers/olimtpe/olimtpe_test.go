@@ -136,7 +136,7 @@ func (f *fixture) staff() {
 	now := time.Now()
 	f.call(200, "comm", "PUT", fmt.Sprintf("/olimtpe/events/%d", f.event), m{"shifts": []m{
 		{"starts_at": now.Add(-time.Hour), "ends_at": now.Add(time.Hour), "people": []m{{"public_id": f.ids["respo"]}}},
-		{"starts_at": now.Add(time.Hour), "ends_at": now.Add(3 * time.Hour), "people": []m{{"public_id": f.ids["late"]}, {"public_id": f.ids["ref2"], "is_referent": true}}},
+		{"starts_at": now.Add(time.Hour), "ends_at": now.Add(3 * time.Hour), "people": []m{{"public_id": f.ids["late"]}, {"public_id": f.ids["ref2"]}, {"public_id": f.ids["comm"], "is_referent": true}}},
 	}})
 }
 
@@ -182,8 +182,14 @@ func TestTeamAndDuty(t *testing.T) {
 		t.Errorf("page: %v", page)
 	}
 	shifts := page["events"].([]any)[0].(m)["shifts"].([]any)
-	if len(shifts) != 2 || len(shifts[1].(m)["people"].([]any)) != 2 {
+	if len(shifts) != 2 || len(shifts[1].(m)["people"].([]any)) != 3 {
 		t.Errorf("shifts: %v", shifts)
+	}
+	// Being a referent comes from the team, whatever an app says about an evening.
+	for _, p := range shifts[1].(m)["people"].([]any) {
+		if p.(m)["is_referent"] != (p.(m)["first_name"] == "ref2") {
+			t.Errorf("referent for an evening: %v", p)
+		}
 	}
 	if strings.Contains(string(f.raw(200, "student", "GET", "/olimtpe", nil)), "@example.org") {
 		t.Error("the page shows accounts' emails")

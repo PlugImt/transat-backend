@@ -78,8 +78,15 @@ func TestProfileDetailsAndClubs(t *testing.T) {
 			t.Fatalf("seed %q: %v", q, err)
 		}
 	}
-	if _, p = call("GET", "/users/me", ""); p.Olimtpe == nil || p.Olimtpe.Events != 1 || p.Olimtpe.Duty != "Communication" {
+	if _, p = call("GET", "/users/me", ""); p.Olimtpe == nil || p.Olimtpe.Events != 1 || p.Olimtpe.Duty != "Communication" || p.Stats.RespoVSS != 1 {
 		t.Errorf("team: %+v", p.Olimtpe)
+	}
+	// The evenings stay with whoever is not in the team.
+	if _, err := db.Exec(`DELETE FROM olimtpe_team`); err != nil {
+		t.Fatal(err)
+	}
+	if _, p = call("GET", "/users/me", ""); p.Olimtpe != nil || p.Stats.RespoVSS != 1 {
+		t.Errorf("not in the team: %+v %+v", p.Olimtpe, p.Stats)
 	}
 	if code, _ := call("PATCH", "/users/me/profile", `{"accent_color":"blue"}`); code != 400 {
 		t.Errorf("bad color accepted: %d", code)

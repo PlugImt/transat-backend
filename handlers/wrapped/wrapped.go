@@ -240,7 +240,7 @@ func (h *Handler) campus(ctx context.Context, e Edition) (Campus, error) {
 	r.count(&c.Votes, `SELECT count(DISTINCT (o.id_poll, v.email)) FROM poll_votes v JOIN poll_options o ON o.id = v.id_option WHERE `+in("v.voted_at"))
 	r.count(&c.Predictions, `SELECT count(*) FROM prediction_bets b WHERE `+in("b.placed_at"))
 	// Kilometres nobody had to drive on their own: the way, once per passenger.
-	r.count(&c.CarpoolKm, `SELECT COALESCE(sum(t.distance::bigint * q.seats) / 1000, 0) FROM carpool_trips t JOIN carpool_requests q ON q.id_trip = t.id AND q.status = 'accepted'
+	r.count(&c.CarpoolKm, `SELECT COALESCE(sum(t.distance::bigint * q.seats) / 1000, 0)::int FROM carpool_trips t JOIN carpool_requests q ON q.id_trip = t.id AND q.status = 'accepted'
 		WHERE t.cancelled_at IS NULL AND t.departs_at < now() AND `+in("t.departs_at"))
 	r.count(&c.Reservations, `SELECT count(*) FROM reservation s WHERE s.start_date < now() AND `+in("s.start_date"))
 	r.count(&c.NewMembers, `SELECT count(*) FROM newf n WHERE n.email <> 'deleted-account@transat.invalid' AND `+in("n.creation_date"))
@@ -279,7 +279,7 @@ func (h *Handler) personal(ctx context.Context, e Edition, who string) (Personal
 	r.count(&p.Votes, `SELECT count(DISTINCT o.id_poll) FROM poll_votes v JOIN poll_options o ON o.id = v.id_option WHERE v.email = $3 AND `+in("v.voted_at"), who)
 	r.scan(`SELECT count(*), count(*) FILTER (WHERE b.id_option = p.result), COALESCE(sum(p.points) FILTER (WHERE b.id_option = p.result), 0)
 		FROM prediction_bets b JOIN predictions p ON p.id = b.id_prediction WHERE b.email = $3 AND p.result IS NOT NULL AND `+in("p.resolved_at"), []any{who}, &p.Guesses, &p.Right, &p.Points)
-	r.scan(`SELECT count(*), COALESCE(sum(t.distance::bigint) / 1000, 0) FROM carpool_trips t WHERE t.cancelled_at IS NULL AND t.departs_at < now() AND `+in("t.departs_at")+`
+	r.scan(`SELECT count(*), COALESCE(sum(t.distance::bigint) / 1000, 0)::int FROM carpool_trips t WHERE t.cancelled_at IS NULL AND t.departs_at < now() AND `+in("t.departs_at")+`
 		AND (EXISTS (SELECT 1 FROM carpool_requests q WHERE q.id_trip = t.id AND q.status = 'accepted' AND (q.email = $3 OR t.driver = $3)))`, []any{who}, &p.Rides, &p.CarpoolKm)
 	r.count(&p.Hours, `SELECT COALESCE(sum(extract(epoch FROM LEAST(s.end_date, s.start_date + interval '1 day') - s.start_date)) / 3600, 0)::int FROM reservation s WHERE s.email = $3 AND s.start_date < now() AND `+in("s.start_date"), who)
 	r.count(&p.Clubs, `SELECT count(*) FROM clubs_members WHERE email = $3 AND $1::timestamptz < $2::timestamptz`, who)

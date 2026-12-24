@@ -196,6 +196,8 @@ title = "Your favourite dish"
 message = "On the menu today: {{.Dish}} 😋"
 
 [carpool_notification]
+match = "A trip matches what you are looking for"
+close = "{{.Name}} passes close to your way: ask if it is possible"
 asked = "{{.Name}} asks for a seat"
 accepted = "{{.Name}} accepted you: the trip is confirmed"
 refused = "{{.Name}} cannot take you this time"

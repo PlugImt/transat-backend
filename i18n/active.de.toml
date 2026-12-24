@@ -184,6 +184,8 @@ title = "Dein Lieblingsgericht"
 message = "Heute auf der Karte: {{.Dish}} 😋"
 
 [carpool_notification]
+match = "Eine Fahrt passt zu deiner Suche"
+close = "{{.Name}} fährt nah an deiner Strecke vorbei: Frag, ob es geht"
 asked = "{{.Name}} möchte mitfahren"
 accepted = "{{.Name}} nimmt dich mit: Die Fahrt ist bestätigt"
 refused = "{{.Name}} kann dich diesmal nicht mitnehmen"

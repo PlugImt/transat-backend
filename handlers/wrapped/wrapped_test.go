@@ -53,6 +53,9 @@ func TestWrapped(t *testing.T) {
 	f.Exec(`INSERT INTO restaurant_articles (id_restaurant_articles, name) VALUES (1, 'gratin'), (2, 'soupe')`)
 	f.Exec(`INSERT INTO restaurant_articles_notes (email, id_restaurant_articles, note) VALUES ('a@example.org', 1, 5), ('a@example.org', 2, 2), ('b@example.org', 1, 3)`)
 
+	// A shared trip, whose kilometres are not a round number.
+	f.Exec(`WITH t AS (INSERT INTO carpool_trips (driver, departs_at, seats, distance) VALUES ('a@example.org', now() - interval '1 minute', 3, 113400) RETURNING id)
+		INSERT INTO carpool_requests (id_trip, email, seats, status) SELECT id, 'b@example.org', 2, 'accepted' FROM t`)
 	// An album of the event.
 	f.Exec(`INSERT INTO photo_albums (id_photo_albums, root_folder_id, title, raw_folder_name, event_date, drive_url, visibility, confidence, rule, photo_count, cover_photo_id, last_seen_run)
 		VALUES (1, 'r', 'Tonus', 'Tonus', now(), 'x', 'published', 1, 'x', 2, 'cover', 1)`)
@@ -62,6 +65,9 @@ func TestWrapped(t *testing.T) {
 	all, me := r["campus"].(m), r["me"].(m)
 	if all["events"] != 1.0 || all["top_event"].(m)["count"] != 2.0 || all["reviews"] != 3.0 || all["best_dish"] != nil || all["new_members"] != 5.0 {
 		t.Errorf("campus: %v", all)
+	}
+	if all["carpool_km"] != 227.0 || me["carpool_km"] != 113.0 || me["rides"] != 1.0 {
+		t.Errorf("kilometres: %v, %v", all["carpool_km"], me["carpool_km"])
 	}
 	const cover = "https://lh3.googleusercontent.com/d/cover=w1080"
 	if p := all["pictures"].([]any); len(p) != 1 || p[0] != cover || all["top_event"].(m)["image"] != cover || all["top_album"].(m)["image"] != cover {

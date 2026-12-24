@@ -202,11 +202,14 @@ func (h *ProfileHandler) loadActivity(profile *models.PublicProfile, email strin
 		return err
 	}
 
+	if err := h.DB.QueryRow(`SELECT count(DISTINCT s.id_events) FROM olimtpe_shift_people p JOIN olimtpe_shifts s ON s.id = p.id_shift
+		WHERE p.email = $1 AND s.ends_at < now()`, email).Scan(&profile.Stats.RespoVSS); err != nil {
+		return err
+	}
 	var team models.ProfileOlimtpe
 	err = h.DB.QueryRow(`
-		SELECT t.is_referent, t.duty, (SELECT count(DISTINCT s.id_events) FROM olimtpe_shift_people p JOIN olimtpe_shifts s ON s.id = p.id_shift
-			WHERE p.email = t.email AND s.ends_at < now())
-		FROM olimtpe_team t WHERE t.email = $1`, email).Scan(&team.IsReferent, &team.Duty, &team.Events)
+		SELECT is_referent, duty FROM olimtpe_team WHERE email = $1`, email).Scan(&team.IsReferent, &team.Duty)
+	team.Events = profile.Stats.RespoVSS
 	if err == nil {
 		profile.Olimtpe = &team
 	} else if !errors.Is(err, sql.ErrNoRows) {

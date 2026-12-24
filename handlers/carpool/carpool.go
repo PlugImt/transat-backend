@@ -1,8 +1,9 @@
 // Package carpool serves shared car trips between students. No money goes through Transat: the price is a share of the
 // costs, agreed between people.
 //
-// Exact addresses and phone numbers are only shown to the driver and to the passengers they accepted. Everybody
-// else sees the towns and the middle of the way.
+// Exact addresses are only shown to the driver and to the passengers they accepted. Everybody else sees the towns and
+// the middle of the way. The driver's phone number, which a trip requires, shows from the moment one asks for a seat:
+// a meeting point is agreed by talking.
 package carpool
 
 import (
@@ -190,7 +191,9 @@ func show(trips []Trip) []Trip {
 		if t.Exact {
 			continue
 		}
-		t.Phone = ""
+		if t.Mine == nil || *t.Mine != "pending" {
+			t.Phone = ""
+		}
 		for j, p := range t.Places {
 			// The town, and a point rounded to about a kilometre.
 			t.Places[j] = geo.Place{Label: p.City, City: p.City, Point: geo.Point{Lat: math.Round(p.Lat*100) / 100, Lon: math.Round(p.Lon*100) / 100}}
@@ -416,13 +419,20 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		series = id
 	}
 	ctx, who := c.UserContext(), campus.Email(c)
+	var reachable bool
+	if err := h.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM newf WHERE email = $1 AND trim(COALESCE(phone_number, '')) <> '')`, who).Scan(&reachable); err != nil {
+		return campus.ServerError(c, "phone", err)
+	}
+	if !reachable {
+		return campus.Fail(c, fiber.StatusBadRequest, "phone_required", "A driver needs a phone number")
+	}
 	route := h.geo.Drive(ctx, points)
 	if req.Price < 0 || req.Price > maxPrice(route.Distance) {
 		return campus.Fail(c, fiber.StatusBadRequest, "price", "The share of the costs is too high")
 	}
-	var first string
+	var made []string
 	err := campus.Tx(ctx, h.db, func(tx *sql.Tx) error {
-		for i, d := range dates {
+		for _, d := range dates {
 			var id string
 			if err := tx.QueryRowContext(ctx, `
 				INSERT INTO carpool_trips (driver, departs_at, seats, price, luggage, note, series, distance, duration, route)
@@ -435,9 +445,7 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 					return err
 				}
 			}
-			if i == 0 {
-				first = id
-			}
+			made = append(made, id)
 		}
 		return nil
 	})
@@ -448,9 +456,12 @@ func (h *Handler) Create(c *fiber.Ctx) error {
 		}
 		return campus.ServerError(c, "create trip", err)
 	}
-	list, err := h.load(ctx, who, `t.id = $2::uuid`, first)
+	list, err := h.load(ctx, who, `t.id = ANY($2::uuid[]) ORDER BY t.departs_at`, pq.Array(made))
 	if err != nil || len(list) == 0 {
 		return campus.ServerError(c, "trip", err)
+	}
+	if err := h.answerWishes(ctx, list); err != nil {
+		utils.LogLineKeyValue(utils.LevelError, "Carpool wishes", err)
 	}
 	return c.Status(fiber.StatusCreated).JSON(list[0])
 }
@@ -703,6 +714,7 @@ func (h *Handler) Purge(ctx context.Context) error {
 		old := h.now().Add(-forget)
 		for _, q := range []string{
 			`DELETE FROM carpool_places p USING carpool_trips t WHERE t.id = p.id_trip AND t.departs_at < $1`,
+			`DELETE FROM carpool_wishes WHERE last_day < $1`,
 			`UPDATE carpool_requests r SET message = '' FROM carpool_trips t WHERE t.id = r.id_trip AND t.departs_at < $1 AND r.message <> ''`,
 			`UPDATE carpool_trips SET route = '', note = '' WHERE departs_at < $1 AND (route <> '' OR note <> '')`,
 		} {
