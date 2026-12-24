@@ -280,6 +280,10 @@ func (h *Handler) Search(c *fiber.Ctx) error {
 }
 
 func fits(line []geo.Point, from geo.Point, hasFrom bool, to geo.Point, hasTo bool, near float64) bool {
+	// A trip that leaves from there does not go there, nor the other way round.
+	if len(line) > 0 && (hasTo && !hasFrom && geo.Distance(line[0], to) <= near || hasFrom && !hasTo && geo.Distance(line[len(line)-1], from) <= near) {
+		return false
+	}
 	start, end := -1.0, math.Inf(1)
 	if hasFrom {
 		d, at := geo.Along(line, from)
