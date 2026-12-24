@@ -79,6 +79,7 @@ type Campus struct {
 	CarpoolKm    int    `json:"carpool_km"`
 	Reservations int    `json:"reservations"`
 	NewMembers   int    `json:"new_members"`
+	Usage        *Usage `json:"usage,omitempty"`
 	// Pictures of the year, for the backgrounds.
 	Pictures []string `json:"pictures"`
 }
@@ -100,12 +101,13 @@ type Personal struct {
 	Rides     int     `json:"rides"`
 	Hours     int     `json:"reservation_hours"`
 	Clubs     int     `json:"clubs"`
+	Usage     *Usage  `json:"usage,omitempty"`
 	// Pictures one is in, then those of the events one went to.
 	Pictures []string `json:"pictures"`
 	// Top is the share of people who did at least as much, from 1 to 100; 0 when it means nothing.
 	EventsTop  int `json:"events_top"`
 	ReviewsTop int `json:"reviews_top"`
-	// Profile sums the year up in a word: explorer, foodie, oracle, traveller, maker, voter or discreet.
+	// Profile sums the year up in a word: explorer, foodie, oracle, traveller, maker, voter, regular or discreet.
 	Profile string `json:"profile"`
 }
 
@@ -130,7 +132,9 @@ type reader struct {
 	ctx      context.Context
 	db       *sql.DB
 	from, to time.Time
-	err      error
+	// plain leaves the pictures out: the year before is only there to compare figures.
+	plain bool
+	err   error
 }
 
 func (r *reader) scan(query string, args []any, into ...any) bool {
@@ -155,8 +159,8 @@ func (r *reader) named(query string, args ...any) *Named {
 	return nil
 }
 
-// drive is where the gallery finds a photo, wide enough for a phone.
-const drive = `'https://lh3.googleusercontent.com/d/' || %s || '=w1080'`
+// drive is where the gallery finds a photo, a reduced one: under a veil and a sentence, nobody sees the difference.
+const drive = `'https://lh3.googleusercontent.com/d/' || %s || '=w720'`
 
 var cover = fmt.Sprintf(drive, "a.cover_photo_id")
 
@@ -168,7 +172,7 @@ const (
 // illustrate finds a picture for something: the first that gives one.
 func (r *reader) illustrate(n *Named, queries ...string) *Named {
 	for _, q := range queries {
-		if n != nil && n.Image == "" && r.err == nil {
+		if n != nil && n.Image == "" && r.err == nil && !r.plain {
 			err := r.db.QueryRowContext(r.ctx, q, n.ID).Scan(&n.Image)
 			if err != nil && !errors.Is(err, sql.ErrNoRows) {
 				r.err = err
@@ -188,6 +192,9 @@ const ofClub = `SELECT COALESCE(picture, '') FROM clubs WHERE id_clubs = $1`
 
 func (r *reader) pictures(query string, args ...any) []string {
 	out := []string{}
+	if r.plain {
+		return out
+	}
 	r.scan(`SELECT COALESCE(array_agg(url), '{}') FROM (`+query+`) p`, args, pq.Array(&out))
 	return out
 }
@@ -203,14 +210,15 @@ const during = ` >= $1 AND %s < $2`
 
 func in(column string) string { return column + fmt.Sprintf(during, column) }
 
-func (h *Handler) campus(ctx context.Context, e Edition) (Campus, error) {
+func (h *Handler) campus(ctx context.Context, e Edition, plain bool) (Campus, error) {
+	key := fmt.Sprint(e.ID, plain)
 	h.mu.Lock()
-	if k, ok := h.kept[e.ID]; ok && h.now().Sub(k.at) < time.Hour {
+	if k, ok := h.kept[key]; ok && h.now().Sub(k.at) < time.Hour {
 		h.mu.Unlock()
 		return k.value, nil
 	}
 	h.mu.Unlock()
-	r := &reader{ctx: ctx, db: h.db, from: e.Start, to: e.End}
+	r := &reader{ctx: ctx, db: h.db, from: e.Start, to: e.End, plain: plain}
 	var c Campus
 	// Only what already happened: next week's party is not part of the year yet.
 	past := in("e.start_date") + ` AND e.start_date < now()`
@@ -244,17 +252,24 @@ func (h *Handler) campus(ctx context.Context, e Edition) (Campus, error) {
 		WHERE t.cancelled_at IS NULL AND t.departs_at < now() AND `+in("t.departs_at"))
 	r.count(&c.Reservations, `SELECT count(*) FROM reservation s WHERE s.start_date < now() AND `+in("s.start_date"))
 	r.count(&c.NewMembers, `SELECT count(*) FROM newf n WHERE n.email <> 'deleted-account@transat.invalid' AND `+in("n.creation_date"))
+	c.Usage = r.campusUsage()
 	if r.err != nil {
 		return c, r.err
 	}
+	if before := lastYear(e, h.now()); before != nil && c.Usage != nil && !plain {
+		var err error
+		if c.Usage.Versus, err = h.versus(ctx, e, *before, `SELECT count(DISTINCT u.email) FROM app_usage u WHERE `+usageDays); err != nil {
+			return c, err
+		}
+	}
 	h.mu.Lock()
-	h.kept[e.ID] = entry{c, h.now()}
+	h.kept[key] = entry{c, h.now()}
 	h.mu.Unlock()
 	return c, nil
 }
 
-func (h *Handler) personal(ctx context.Context, e Edition, who string) (Personal, error) {
-	r := &reader{ctx: ctx, db: h.db, from: e.Start, to: e.End}
+func (h *Handler) personal(ctx context.Context, e Edition, who string, plain bool) (Personal, error) {
+	r := &reader{ctx: ctx, db: h.db, from: e.Start, to: e.End, plain: plain}
 	var p Personal
 	mine := `events e JOIN events_attendents a ON a.id_events = e.id_events AND a.email = $3 WHERE e.start_date < now() AND ` + in("e.start_date")
 	r.count(&p.Events, `SELECT count(*) FROM `+mine, who)
@@ -291,19 +306,46 @@ func (h *Handler) personal(ctx context.Context, e Edition, who string) (Personal
 	}
 	p.EventsTop = top(`SELECT count(*) AS n FROM events_attendents a JOIN events e ON e.id_events = a.id_events WHERE e.start_date < now() AND `+in("e.start_date")+` GROUP BY a.email`, p.Events)
 	p.ReviewsTop = top(`SELECT count(*) AS n FROM restaurant_articles_notes n WHERE `+in("n.date")+` GROUP BY n.email`, p.Reviews)
+	p.Usage = r.usage(who)
+	if p.Usage != nil {
+		p.Usage.Top = top(`SELECT sum(u.seconds) AS n FROM app_usage u WHERE `+usageDays+` GROUP BY u.email`, p.Usage.Seconds)
+	}
 	p.Profile = Portrait(p)
+	if before := lastYear(e, h.now()); r.err == nil && before != nil && p.Usage != nil && !plain {
+		p.Usage.Versus, r.err = h.versus(ctx, e, *before, `SELECT count(*) FROM app_usage u WHERE u.email = $3 AND `+usageDays, who)
+	}
 	return p, r.err
+}
+
+// lastYear is the same period a year before, stopping at the same date while the year goes on; nil when Transat did
+// not exist for all of it.
+func lastYear(e Edition, now time.Time) *Edition {
+	b := calendar(e.Start.Year() - 1)
+	if e.Kind == "school" {
+		b = school(e.Start.Year() - 1)
+	}
+	if b.Start.Before(calendar(firstYear).Start) {
+		return nil
+	}
+	if same := now.AddDate(-1, 0, 0); same.Before(b.End) {
+		b.End = same
+	}
+	return &b
 }
 
 // Portrait picks what stands out in a year, each habit measured against what is already a lot of it.
 func Portrait(p Personal) string {
 	best, name := 0.3, "discreet"
+	days := 0
+	if p.Usage != nil {
+		days = p.Usage.Days
+	}
 	for _, x := range []struct {
 		name  string
 		value float64
 	}{
 		{"explorer", float64(p.Events) / 15}, {"foodie", float64(p.Reviews) / 25}, {"oracle", float64(p.Right) / 6},
-		{"traveller", float64(p.Rides) / 6}, {"maker", float64(p.Hours) / 25}, {"voter", float64(p.Votes) / 10},
+		{"traveller", float64(p.Rides) / 6}, {"maker", float64(p.Hours) / 25}, {"voter", float64(p.Votes) / 10}, {"regular", float64(days) / 250},
 	} {
 		if x.value > best {
 			best, name = x.value, x.name
@@ -327,15 +369,27 @@ func (h *Handler) Get(c *fiber.Ctx) error {
 		if e.ID != id {
 			continue
 		}
-		all, err := h.campus(c.UserContext(), e)
+		all, err := h.campus(c.UserContext(), e, false)
 		if err != nil {
 			return campus.ServerError(c, "wrapped", err)
 		}
-		me, err := h.personal(c.UserContext(), e, campus.Email(c))
+		me, err := h.personal(c.UserContext(), e, campus.Email(c), false)
 		if err != nil {
 			return campus.ServerError(c, "wrapped", err)
 		}
-		return c.JSON(fiber.Map{"edition": e, "campus": all, "me": me})
+		out := fiber.Map{"edition": e, "campus": all, "me": me}
+		if before := lastYear(e, h.now()); before != nil {
+			was, err := h.campus(c.UserContext(), *before, true)
+			if err != nil {
+				return campus.ServerError(c, "wrapped", err)
+			}
+			mine, err := h.personal(c.UserContext(), *before, campus.Email(c), true)
+			if err != nil {
+				return campus.ServerError(c, "wrapped", err)
+			}
+			out["previous"] = fiber.Map{"edition": before, "campus": was, "me": mine}
+		}
+		return c.JSON(out)
 	}
 	return campus.NotFound(c)
 }

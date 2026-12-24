@@ -25,6 +25,7 @@ import (
 	restaurantHandler "github.com/plugimt/transat-backend/handlers/restaurant"
 	ticketsHandler "github.com/plugimt/transat-backend/handlers/tickets"
 	userHandlers "github.com/plugimt/transat-backend/handlers/user"
+	"github.com/plugimt/transat-backend/handlers/wrapped"
 	"github.com/plugimt/transat-backend/i18n"
 	"github.com/plugimt/transat-backend/internal/config"
 	"github.com/plugimt/transat-backend/internal/database"
@@ -353,6 +354,16 @@ func main() {
 	routes.SetupProfileRoutes(app, db, r2Service)
 	routes.SetupPollRoutes(app, db, notificationService)
 	routes.SetupWrappedRoutes(app, db)
+	// Off the way of the start: the first time, it goes through every request on record.
+	countUsage := func() {
+		if err := wrapped.CountUsage(context.Background(), db, time.Now()); err != nil {
+			log.Printf("Usage count failed: %v", err)
+		}
+	}
+	go countUsage()
+	if _, err := c.AddFunc("30 4 * * *", countUsage); err != nil {
+		log.Printf("Usage count scheduling failed: %v", err)
+	}
 	carpooling := carpool.NewHandler(db, notificationService, geo.New())
 	routes.SetupCarpoolRoutes(app, db, carpooling)
 	if _, err := c.AddFunc("@daily", func() {
